@@ -1,6 +1,7 @@
 import { MT } from "@/lib/format";
 import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
+import { DocumentStatusWatermark } from "./document-status-watermark";
 import type { TemplateProps } from "./types";
 
 export function TemplateClassic({
@@ -28,6 +29,7 @@ export function TemplateClassic({
       className="w-[794px] min-h-[1123px] bg-white relative overflow-hidden text-[13px] text-gray-800 shadow-2xl border border-gray-100 flex flex-col justify-between" 
       style={{ fontFamily: "'Times New Roman', Times, serif" }}
     >
+      <DocumentStatusWatermark status={documentData.status} />
       
       {/* --- TOP GEOMETRIC ACCENT --- */}
       <div className="absolute top-0 left-0 w-full h-40 overflow-hidden pointer-events-none z-0">
@@ -176,7 +178,12 @@ export function TemplateClassic({
         <div className="flex justify-between items-start mb-6 gap-8">
           {/* Notes */}
           <div className="flex-1 space-y-4">
-            <div className="bg-gray-50/60 rounded-xl p-4 border border-gray-100">
+            <div className="bg-gray-50/60 rounded-xl p-4 border border-gray-100 space-y-1.5">
+              {documentData.reason && (
+                <p className="text-gray-700 text-xs">
+                  <strong>Motivo:</strong> {documentData.reason}
+                </p>
+              )}
               <h4 className="font-bold text-gray-700 text-xs mb-1 uppercase tracking-wider">{tr.labels.termsAndConditions}:</h4>
               <p className="text-gray-600 text-xs whitespace-pre-wrap leading-relaxed">
                 {documentData.observations || tr.labels.defaultTerms}

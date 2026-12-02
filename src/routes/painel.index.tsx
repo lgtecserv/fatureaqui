@@ -9,6 +9,7 @@ import {
   ArrowUpRight,
   ShieldCheck,
   CircleDot,
+  Loader2,
 } from "lucide-react";
 import {
   Area,
@@ -21,13 +22,19 @@ import {
 } from "recharts";
 import { Topbar } from "@/components/topbar";
 import { MT, num } from "@/lib/format";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
-import type { Document } from "@/types";
-import { Loader2 } from "lucide-react";
+import type { Company, Document } from "@/types";
 import { useTranslation } from "react-i18next";
-
+import {
+  buildFinancialChartSeries,
+  computeFinancialMetrics,
+  getEffectiveDocumentStatus,
+  type ChartPeriod,
+} from "@/lib/utils/financialMetrics";
+import { InvoiceViewModal } from "@/components/invoice-view-modal";
 import { OnboardingChecklist } from "@/components/onboarding-checklist";
 import { WhatsappBanner } from "@/components/whatsapp-banner";
 
@@ -35,33 +42,56 @@ export const Route = createFileRoute("/painel/")({
   component: DashboardPage,
 });
 
-
-
 function statusStyle(s: string) {
   const status = s.toLowerCase();
-  if (status === "pago") return "bg-primary-soft text-primary-soft-foreground";
+  if (status === "pago") return "bg-primary-soft text-primary-soft-foreground border border-primary/20";
+  if (status === "parcial") return "bg-amber/20 text-amber-foreground border border-amber/40";
   if (status === "pendente") return "bg-warning/15 text-warning-foreground border border-warning/30";
+  if (status === "rascunho") return "bg-muted text-foreground border border-dashed border-border";
   if (status === "cancelado") return "bg-destructive/10 text-destructive border border-destructive/20";
   return "bg-muted text-muted-foreground";
+}
+
+function statusLabel(s: string) {
+  switch (s.toLowerCase()) {
+    case "pago":
+      return "Pago";
+    case "parcial":
+      return "Parcial";
+    case "rascunho":
+      return "Rascunho";
+    case "cancelado":
+      return "Anulado";
+    case "pendente":
+      return "Pendente";
+    default:
+      return "Emitido";
+  }
 }
 
 function DashboardPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const currentMonth = new Date().getMonth();
-  const currentYear = new Date().getFullYear();
+  const [chartPeriod, setChartPeriod] = useState<ChartPeriod>("year");
+  const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+
+  const { data: company } = useQuery({
+    queryKey: ["company", user?.id],
+    queryFn: async () => {
+      if (!user) return null;
+      const { data } = await supabase
+        .from("companies")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      return data as Company | null;
+    },
+    enabled: !!user,
+  });
 
   const { data: documents = [], isLoading } = useQuery({
     queryKey: ["documents", user?.id],
     queryFn: async () => {
-      if (!user) return [];
-      
-      const { data: company } = await supabase
-        .from("companies")
-        .select("id")
-        .eq("user_id", user.id)
-        .single();
-        
       if (!company) return [];
 
       const { data, error } = await supabase
@@ -73,54 +103,55 @@ function DashboardPage() {
       if (error) throw error;
       return data as Document[];
     },
-    enabled: !!user,
+    enabled: !!company,
   });
 
-  // Calculate KPIs
-  const currentMonthDocs = documents.filter((d) => {
-    if (!d.date) return false;
-    const date = new Date(d.date);
-    return date.getMonth() === currentMonth && date.getFullYear() === currentYear;
-  });
-
-  const facturacaoMes = currentMonthDocs
-    .filter(d => (d.type === 'FT' || d.type === 'VD') && d.status !== 'cancelado')
-    .reduce((sum, d) => sum + (d.total || 0), 0);
-
-  const faturasEmitidas = currentMonthDocs
-    .filter(d => (d.type === 'FT' || d.type === 'VD') && d.status !== 'cancelado')
-    .length;
-
-  const uniqueClients = new Set(currentMonthDocs.map(d => d.client_name)).size;
-
-  const emDivida = documents
-    .filter(d => d.type === 'FT' && (d.status === 'pendente' || d.status === 'emitido'))
-    .reduce((sum, d) => sum + (d.total || 0), 0);
+  const metrics = useMemo(() => computeFinancialMetrics(documents), [documents]);
+  const salesData = useMemo(
+    () => buildFinancialChartSeries(documents, chartPeriod),
+    [documents, chartPeriod],
+  );
 
   const kpis = [
-    { label: t("dashboard.sales_month"), value: MT(facturacaoMes), delta: 0, positive: true, icon: Wallet },
-    { label: t("dashboard.invoices_issued"), value: num(faturasEmitidas), delta: 0, positive: true, icon: FileText },
-    { label: t("dashboard.active_clients"), value: num(uniqueClients), delta: 0, positive: true, icon: Users },
-    { label: t("dashboard.debt"), value: MT(emDivida), delta: 0, positive: false, icon: CircleDot },
+    {
+      label: t("dashboard.earned_month"),
+      value: MT(metrics.earnedMonth),
+      caption: `Hoje: ${MT(metrics.earnedToday)} · Recibos (RC) + VD`,
+      delta: metrics.earnedDeltaPct,
+      positive: metrics.earnedDeltaPct >= 0,
+      highlight: true,
+      icon: Wallet,
+    },
+    {
+      label: t("dashboard.debt"),
+      value: MT(metrics.pendingTotal),
+      caption: `${metrics.pendingCount} ${metrics.pendingCount === 1 ? "fatura aguarda recibo" : "faturas aguardam recibo"}`,
+      delta: null as number | null,
+      positive: metrics.pendingTotal === 0,
+      highlight: false,
+      icon: CircleDot,
+    },
+    {
+      label: t("dashboard.invoiced_month"),
+      value: MT(metrics.invoicedMonth),
+      caption: `${metrics.ftCountMonth} ${metrics.ftCountMonth === 1 ? "fatura emitida" : "faturas emitidas"} · não é ganho até recibo`,
+      delta: metrics.invoicedDeltaPct,
+      positive: metrics.invoicedDeltaPct >= 0,
+      highlight: false,
+      icon: FileText,
+    },
+    {
+      label: t("dashboard.active_clients"),
+      value: num(metrics.activeClientsMonth),
+      caption: "Clientes com movimento no mês",
+      delta: metrics.activeClientsDeltaPct,
+      positive: metrics.activeClientsDeltaPct >= 0,
+      highlight: false,
+      icon: Users,
+    },
   ];
 
-  const recentInvoices = documents.slice(0, 5);
-
-  const monthlyTotals = new Array(12).fill(0);
-  documents.forEach(d => {
-    if (d.date && (d.type === 'FT' || d.type === 'VD') && d.status !== 'cancelado') {
-      const date = new Date(d.date);
-      if (date.getFullYear() === currentYear) {
-        monthlyTotals[date.getMonth()] += (d.total || 0) / 1000; // In thousands
-      }
-    }
-  });
-
-  const months = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-  const salesData = months.map((m, index) => ({
-    m,
-    v: Number(monthlyTotals[index].toFixed(2)),
-  }));
+  const recentInvoices = documents.slice(0, 6);
 
   return (
     <>
@@ -159,106 +190,200 @@ function DashboardPage() {
           {kpis.map((k) => (
             <div
               key={k.label}
-              className="rounded-2xl border border-border bg-card p-5 shadow-soft"
+              className={`rounded-2xl p-5 shadow-soft ${
+                k.highlight
+                  ? "border-2 border-primary/35 bg-primary-soft/25"
+                  : "border border-border bg-card"
+              }`}
             >
-              <div className="flex items-start justify-between">
-                <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  {k.label}
-                </span>
-                <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary-soft text-primary-soft-foreground">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <span
+                    className={`text-xs font-bold uppercase tracking-wider ${
+                      k.highlight ? "text-primary" : "text-muted-foreground font-medium"
+                    }`}
+                  >
+                    {k.label}
+                  </span>
+                  {k.highlight && (
+                    <div>
+                      <span className="inline-flex rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-primary-foreground">
+                        Receita Real Recebida
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div
+                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
+                    k.highlight
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-primary-soft text-primary-soft-foreground"
+                  }`}
+                >
                   <k.icon className="h-4 w-4" />
                 </div>
               </div>
-              <div className="mt-4 text-2xl font-extrabold tracking-tight text-foreground tabular">
+              <div className="mt-3 text-2xl font-extrabold tracking-tight text-foreground tabular">
                 {isLoading ? <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /> : k.value}
               </div>
               {!isLoading && (
-                <div className="mt-2 flex items-center gap-1 text-xs font-semibold">
-                  {k.positive ? (
-                    <TrendingUp className="h-3.5 w-3.5 text-primary" />
-                  ) : (
-                    <TrendingDown className="h-3.5 w-3.5 text-destructive" />
+                <div className="mt-2 space-y-1">
+                  <p className="text-[11px] text-muted-foreground">{k.caption}</p>
+                  {k.delta !== null && (
+                    <div className="flex items-center gap-1 text-xs font-semibold">
+                      {k.positive ? (
+                        <TrendingUp className="h-3.5 w-3.5 text-primary" />
+                      ) : (
+                        <TrendingDown className="h-3.5 w-3.5 text-destructive" />
+                      )}
+                      <span className={k.positive ? "text-primary" : "text-destructive"}>
+                        {k.delta > 0 ? `+${k.delta}` : k.delta}%
+                      </span>
+                      <span className="text-muted-foreground">{t("dashboard.vs_last_month")}</span>
+                    </div>
                   )}
-                  <span className={k.positive ? "text-primary" : "text-destructive"}>
-                    {k.positive ? "+" : "-"}
-                    {k.delta}%
-                  </span>
-                  <span className="text-muted-foreground">{t("dashboard.vs_last_month")}</span>
                 </div>
               )}
             </div>
           ))}
         </div>
 
-
-        {/* Gráfico de vendas */}
+        {/* Gráfico de Ganho Real vs Faturado */}
         <div className="rounded-2xl border border-border bg-card p-5 shadow-soft">
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-foreground">{t("dashboard.sales_year")}</h3>
-                <p className="text-xs text-muted-foreground">{t("dashboard.sales_year_sub")}</p>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-foreground">{t("dashboard.sales_year")}</h3>
+              <p className="text-xs text-muted-foreground">{t("dashboard.sales_year_sub")}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-3 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-primary" />
+                  Ganho Real (RC + VD)
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber" />
+                  Faturado (FT)
+                </span>
               </div>
               <div className="flex gap-1 rounded-full bg-muted p-1 text-xs font-semibold">
-                <button className="rounded-full px-3 py-1 text-muted-foreground">{t("dashboard.week")}</button>
-                <button className="rounded-full px-3 py-1 text-muted-foreground">{t("dashboard.month")}</button>
-                <button className="rounded-full bg-card px-3 py-1 text-foreground shadow-soft">
+                <button
+                  type="button"
+                  onClick={() => setChartPeriod("week")}
+                  className={`rounded-full px-3 py-1 transition ${
+                    chartPeriod === "week"
+                      ? "bg-card text-foreground shadow-soft"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {t("dashboard.week")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartPeriod("month")}
+                  className={`rounded-full px-3 py-1 transition ${
+                    chartPeriod === "month"
+                      ? "bg-card text-foreground shadow-soft"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {t("dashboard.month")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartPeriod("year")}
+                  className={`rounded-full px-3 py-1 transition ${
+                    chartPeriod === "year"
+                      ? "bg-card text-foreground shadow-soft"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
                   {t("dashboard.year")}
                 </button>
               </div>
             </div>
-            <div className="h-64 w-full">
-              <ResponsiveContainer>
-                <AreaChart data={salesData} margin={{ left: -20, right: 8, top: 8, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="fillGreen" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="var(--color-primary)" stopOpacity={0.35} />
-                      <stop offset="100%" stopColor="var(--color-primary)" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid stroke="var(--color-border)" vertical={false} />
-                  <XAxis
-                    dataKey="m"
-                    stroke="var(--color-muted-foreground)"
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    stroke="var(--color-muted-foreground)"
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      background: "var(--color-card)",
-                      border: "1px solid var(--color-border)",
-                      borderRadius: 12,
-                      fontSize: 12,
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="v"
-                    stroke="var(--color-primary)"
-                    strokeWidth={2.5}
-                    fill="url(#fillGreen)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
           </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer>
+              <AreaChart data={salesData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="fillGreen" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="var(--color-primary)" stopOpacity={0.35} />
+                    <stop offset="100%" stopColor="var(--color-primary)" stopOpacity={0} />
+                  </linearGradient>
+                  <linearGradient id="fillAmber" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="var(--color-amber)" stopOpacity={0.2} />
+                    <stop offset="100%" stopColor="var(--color-amber)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid stroke="var(--color-border)" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  stroke="var(--color-muted-foreground)"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                />
+                <YAxis
+                  stroke="var(--color-muted-foreground)"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={(val: number) =>
+                    val >= 1_000_000
+                      ? `${(val / 1_000_000).toFixed(1)}M`
+                      : val >= 1_000
+                        ? `${Math.round(val / 1_000)}k`
+                        : `${val}`
+                  }
+                />
+                <Tooltip
+                  formatter={(value: number, name: string) => [
+                    MT(Number(value) || 0),
+                    name === "earned" ? "Ganho Real (RC + VD)" : "Faturado (FT)",
+                  ]}
+                  contentStyle={{
+                    background: "var(--color-card)",
+                    border: "1px solid var(--color-border)",
+                    borderRadius: 12,
+                    fontSize: 12,
+                  }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="invoiced"
+                  name="invoiced"
+                  stroke="var(--color-amber)"
+                  strokeWidth={2}
+                  strokeDasharray="4 4"
+                  fill="url(#fillAmber)"
+                />
+                <Area
+                  type="monotone"
+                  dataKey="earned"
+                  name="earned"
+                  stroke="var(--color-primary)"
+                  strokeWidth={2.5}
+                  fill="url(#fillGreen)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
 
-        {/* Últimas facturas */}
+        {/* Últimas facturas / Documentos recentes */}
         <div className="rounded-2xl border border-border bg-card shadow-soft">
           <div className="flex items-center justify-between border-b border-border p-5">
             <div>
               <h3 className="text-base font-bold text-foreground">{t("dashboard.latest_invoices")}</h3>
               <p className="text-xs text-muted-foreground">{t("dashboard.latest_invoices_sub")}</p>
             </div>
-            <button className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+            <Link
+              to="/painel/facturacao"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+            >
               {t("dashboard.see_all")} <ArrowUpRight className="h-3.5 w-3.5" />
-            </button>
+            </Link>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -287,32 +412,51 @@ function DashboardPage() {
                     </td>
                   </tr>
                 ) : (
-                  recentInvoices.map((r) => (
-                    <tr key={r.id} className="border-t border-border hover:bg-muted/40">
-                      <td className="px-5 py-3.5 font-mono text-xs font-semibold text-foreground">
-                        {r.number}
-                      </td>
-                      <td className="px-5 py-3.5 text-foreground">{r.client_name}</td>
-                      <td className="px-5 py-3.5 text-right font-bold tabular text-foreground">
-                        {MT(r.total)}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${statusStyle(
-                            r.status,
-                          )}`}
-                        >
-                          {r.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
+                  recentInvoices.map((r) => {
+                    const effectiveStatus = getEffectiveDocumentStatus(r, metrics);
+                    return (
+                      <tr
+                        key={r.id}
+                        onClick={() => setSelectedDocId(r.id)}
+                        className="border-t border-border hover:bg-muted/40 cursor-pointer transition"
+                      >
+                        <td className="px-5 py-3.5 font-mono text-xs font-semibold text-foreground">
+                          <div className="flex items-center gap-2">
+                            <span>{r.number}</span>
+                            <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+                              {r.type}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5 text-foreground">{r.client_name}</td>
+                        <td className="px-5 py-3.5 text-right font-bold tabular text-foreground">
+                          {MT(r.total)}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(
+                              effectiveStatus,
+                            )}`}
+                          >
+                            {statusLabel(effectiveStatus)}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
         </div>
       </div>
+
+      <InvoiceViewModal
+        isOpen={!!selectedDocId}
+        onClose={() => setSelectedDocId(null)}
+        documentId={selectedDocId}
+        company={company || null}
+      />
     </>
   );
 }

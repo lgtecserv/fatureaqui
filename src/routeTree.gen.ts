@@ -29,6 +29,7 @@ import { Route as PainelProdutosRouteImport } from './routes/painel.produtos'
 import { Route as PainelLotesRouteImport } from './routes/painel.lotes'
 import { Route as PainelFornecedoresRouteImport } from './routes/painel.fornecedores'
 import { Route as PainelDefinicoesRouteImport } from './routes/painel.definicoes'
+import { Route as PainelContratosRouteImport } from './routes/painel.contratos'
 import { Route as PainelComunidadeRouteImport } from './routes/painel.comunidade'
 import { Route as PainelComprasRouteImport } from './routes/painel.compras'
 import { Route as PainelClientesRouteImport } from './routes/painel.clientes'
@@ -147,6 +148,11 @@ const PainelDefinicoesRoute = PainelDefinicoesRouteImport.update({
   path: '/definicoes',
   getParentRoute: () => PainelRoute,
 } as any)
+const PainelContratosRoute = PainelContratosRouteImport.update({
+  id: '/contratos',
+  path: '/contratos',
+  getParentRoute: () => PainelRoute,
+} as any)
 const PainelComunidadeRoute = PainelComunidadeRouteImport.update({
   id: '/comunidade',
   path: '/comunidade',
@@ -261,6 +267,7 @@ export interface FileRoutesByFullPath {
   '/painel/clientes': typeof PainelClientesRoute
   '/painel/compras': typeof PainelComprasRoute
   '/painel/comunidade': typeof PainelComunidadeRoute
+  '/painel/contratos': typeof PainelContratosRoute
   '/painel/definicoes': typeof PainelDefinicoesRoute
   '/painel/fornecedores': typeof PainelFornecedoresRoute
   '/painel/lotes': typeof PainelLotesRoute
@@ -298,6 +305,7 @@ export interface FileRoutesByTo {
   '/painel/clientes': typeof PainelClientesRoute
   '/painel/compras': typeof PainelComprasRoute
   '/painel/comunidade': typeof PainelComunidadeRoute
+  '/painel/contratos': typeof PainelContratosRoute
   '/painel/definicoes': typeof PainelDefinicoesRoute
   '/painel/fornecedores': typeof PainelFornecedoresRoute
   '/painel/lotes': typeof PainelLotesRoute
@@ -338,6 +346,7 @@ export interface FileRoutesById {
   '/painel/clientes': typeof PainelClientesRoute
   '/painel/compras': typeof PainelComprasRoute
   '/painel/comunidade': typeof PainelComunidadeRoute
+  '/painel/contratos': typeof PainelContratosRoute
   '/painel/definicoes': typeof PainelDefinicoesRoute
   '/painel/fornecedores': typeof PainelFornecedoresRoute
   '/painel/lotes': typeof PainelLotesRoute
@@ -379,6 +388,7 @@ export interface FileRouteTypes {
     | '/painel/clientes'
     | '/painel/compras'
     | '/painel/comunidade'
+    | '/painel/contratos'
     | '/painel/definicoes'
     | '/painel/fornecedores'
     | '/painel/lotes'
@@ -416,6 +426,7 @@ export interface FileRouteTypes {
     | '/painel/clientes'
     | '/painel/compras'
     | '/painel/comunidade'
+    | '/painel/contratos'
     | '/painel/definicoes'
     | '/painel/fornecedores'
     | '/painel/lotes'
@@ -455,6 +466,7 @@ export interface FileRouteTypes {
     | '/painel/clientes'
     | '/painel/compras'
     | '/painel/comunidade'
+    | '/painel/contratos'
     | '/painel/definicoes'
     | '/painel/fornecedores'
     | '/painel/lotes'
@@ -625,6 +637,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PainelDefinicoesRouteImport
       parentRoute: typeof PainelRoute
     }
+    '/painel/contratos': {
+      id: '/painel/contratos'
+      path: '/contratos'
+      fullPath: '/painel/contratos'
+      preLoaderRoute: typeof PainelContratosRouteImport
+      parentRoute: typeof PainelRoute
+    }
     '/painel/comunidade': {
       id: '/painel/comunidade'
       path: '/comunidade'
@@ -780,6 +799,7 @@ interface PainelRouteChildren {
   PainelClientesRoute: typeof PainelClientesRoute
   PainelComprasRoute: typeof PainelComprasRoute
   PainelComunidadeRoute: typeof PainelComunidadeRoute
+  PainelContratosRoute: typeof PainelContratosRoute
   PainelDefinicoesRoute: typeof PainelDefinicoesRoute
   PainelFornecedoresRoute: typeof PainelFornecedoresRoute
   PainelLotesRoute: typeof PainelLotesRoute
@@ -798,6 +818,7 @@ const PainelRouteChildren: PainelRouteChildren = {
   PainelClientesRoute: PainelClientesRoute,
   PainelComprasRoute: PainelComprasRoute,
   PainelComunidadeRoute: PainelComunidadeRoute,
+  PainelContratosRoute: PainelContratosRoute,
   PainelDefinicoesRoute: PainelDefinicoesRoute,
   PainelFornecedoresRoute: PainelFornecedoresRoute,
   PainelLotesRoute: PainelLotesRoute,

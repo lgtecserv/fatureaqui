@@ -2,6 +2,7 @@ import { MT } from "@/lib/format";
 import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
 import { Phone, MapPin, Mail, Globe } from "lucide-react";
+import { DocumentStatusWatermark } from "./document-status-watermark";
 import type { TemplateProps } from "./types";
 
 export function TemplateCorporate({
@@ -29,6 +30,7 @@ export function TemplateCorporate({
       className="w-[794px] min-h-[1123px] bg-white relative overflow-hidden text-[12px] text-gray-800 shadow-2xl border border-gray-200 flex flex-col justify-between" 
       style={{ fontFamily: "Arial, Helvetica, sans-serif" }}
     >
+      <DocumentStatusWatermark status={documentData.status} />
       <div className="p-10 flex-1 flex flex-col">
         {/* --- HEADER --- */}
         <div className="flex justify-between items-start mb-8">
@@ -173,6 +175,11 @@ export function TemplateCorporate({
             )}
 
             <div>
+              {documentData.reason && (
+                <p className="text-[11px] text-gray-700 mb-1.5">
+                  <strong>Motivo:</strong> {documentData.reason}
+                </p>
+              )}
               <h4 className="font-bold text-gray-900 text-xs mb-1">{tr.labels.termsAndConditions}:</h4>
               <p className="text-[11px] text-gray-500 leading-relaxed max-w-sm">
                 {documentData.observations || tr.labels.defaultTerms}

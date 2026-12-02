@@ -57,14 +57,11 @@ export function PageTransition({ children }: PageTransitionProps) {
       // Clear any existing timer
       if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
 
-      // End the flip after animation completes
-      flipTimerRef.current = setTimeout(
-        () => {
-          setIsFlipping(false);
-          setOldSnapshot(null);
-        },
-        isMobile ? 1200 : 1500,
-      );
+      // End the flip after animation completes (fast 350ms sweep)
+      flipTimerRef.current = setTimeout(() => {
+        setIsFlipping(false);
+        setOldSnapshot(null);
+      }, 350);
     }
 
     return () => {
@@ -78,9 +75,15 @@ export function PageTransition({ children }: PageTransitionProps) {
         position: "relative",
         width: "100%",
         minHeight: "100%",
-        perspective: isMobile ? "800px" : "1500px",
-        perspectiveOrigin: "left center",
-        overflow: "hidden",
+        ...(isFlipping
+          ? {
+              perspective: isMobile ? "800px" : "1500px",
+              perspectiveOrigin: "left center",
+              overflow: "hidden",
+            }
+          : {
+              overflowX: "clip",
+            }),
       }}
     >
       {/* The flipping "old page" overlay */}

@@ -6,8 +6,9 @@ import en from '../locales/en.json';
 import pt from '../locales/pt.json';
 
 // Handle cases where JSON plugin might export differently in production
-const getTranslations = (mod: any) => {
-  return mod?.translation || mod?.default?.translation || mod;
+const getTranslations = (mod: unknown) => {
+  const m = mod as { translation?: Record<string, unknown>; default?: { translation?: Record<string, unknown> } };
+  return m?.translation || m?.default?.translation || (mod as Record<string, unknown>);
 };
 
 const resources = {
@@ -20,22 +21,41 @@ const i18nConfig = {
   fallbackLng: 'pt',
   supportedLngs: ['pt', 'en'],
   interpolation: {
-    escapeValue: false 
+    escapeValue: false
   },
   detection: {
-    order: ['querystring', 'cookie', 'localStorage', 'navigator', 'htmlTag'],
+    order: ['querystring', 'localStorage', 'cookie', 'navigator', 'htmlTag'],
     caches: ['localStorage', 'cookie']
   }
 };
 
-// Use explicit pt language on the server to avoid SSR hydration mismatches
+// Keep initial client render aligned with SSR ('pt') to prevent React hydration errors,
+// then apply the user's persisted/detected language right after hydration mounts.
 if (typeof window !== 'undefined') {
-  i18n.use(LanguageDetector).use(initReactI18next).init(i18nConfig);
+  i18n.use(LanguageDetector).use(initReactI18next).init({
+    ...i18nConfig,
+    lng: 'pt',
+  });
 } else {
   i18n.use(initReactI18next).init({
     ...i18nConfig,
-    lng: 'pt', // Explicitly set for SSR
+    lng: 'pt',
   });
+}
+
+export function applyDetectedClientLanguage() {
+  if (typeof window === 'undefined') return;
+  try {
+    const queryLang = new URLSearchParams(window.location.search).get('lng');
+    const saved = queryLang || window.localStorage.getItem('i18nextLng');
+    const candidate = saved || window.navigator.language || 'pt';
+    const normalized = candidate.toLowerCase().startsWith('en') ? 'en' : 'pt';
+    if (normalized !== i18n.language) {
+      void i18n.changeLanguage(normalized);
+    }
+  } catch {
+    // ignore storage/navigator access errors
+  }
 }
 
 export default i18n;

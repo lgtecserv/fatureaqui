@@ -6,7 +6,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { 
   MessageSquare, Heart, Image as ImageIcon, Send, 
-  Loader2, MoreHorizontal, User, Building2, Check, CheckCheck, Search, X, Sparkles, Key
+  Loader2, MoreHorizontal, User, Building2, Check, CheckCheck, Search, X, Sparkles, Key, ChevronLeft
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow, format } from "date-fns";

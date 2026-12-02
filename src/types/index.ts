@@ -5,7 +5,7 @@
 // Document Types
 export type DocumentType = 'VD' | 'FT' | 'RC' | 'NC' | 'ND' | 'CT' | 'GR';
 
-export type DocumentStatus = 'rascunho' | 'emitido' | 'pago' | 'pendente' | 'cancelado';
+export type DocumentStatus = 'rascunho' | 'emitido' | 'parcial' | 'pago' | 'pendente' | 'cancelado';
 
 export type ItemType = 'produto' | 'servico';
 
@@ -178,7 +178,12 @@ export interface Document {
   subtotal: number;
   total_discount: number;
   total_iva: number;
+  total_ispc?: number;
   total: number;
+  has_iva?: boolean;
+  has_ispc?: boolean;
+  iva_rate?: number;
+  ispc_rate?: number;
   // Common
   observations: string | null;
   payment_terms: string | null;
@@ -287,4 +292,41 @@ export interface DashboardStats {
   monthly_total: number;
   recent_documents: Document[];
   monthly_data: { month: string; total: number }[];
+}
+
+// Contracts (AI Legal Module)
+export type ContractType =
+  | 'trabalho_prazo_certo'
+  | 'trabalho_indeterminado'
+  | 'prestacao_servicos'
+  | 'fornecimento'
+  | 'arrendamento'
+  | 'nda'
+  | 'parceria'
+  | 'personalizado';
+
+export type ContractStatus = 'rascunho' | 'finalizado';
+
+export interface ContractChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+}
+
+export interface Contract {
+  id: string;
+  company_id: string;
+  title: string;
+  contract_type: ContractType;
+  status: ContractStatus;
+  counterparty_name: string | null;
+  counterparty_nuit: string | null;
+  counterparty_email: string | null;
+  counterparty_phone: string | null;
+  counterparty_address: string | null;
+  content_markdown: string;
+  ai_messages: ContractChatMessage[];
+  created_at: string;
+  updated_at: string;
 }

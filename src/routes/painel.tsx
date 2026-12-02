@@ -2,13 +2,15 @@ import { createFileRoute, Outlet, useNavigate, useLocation } from "@tanstack/rea
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { useAuth } from "@/hooks/use-auth";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, LayoutDashboard, FileText, Package, Users, Settings, LogOut, ChevronLeft, ChevronRight, Menu, Factory, Warehouse, ShoppingCart, Boxes, ArrowRightLeft } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { differenceInDays } from "date-fns";
 import { PageTransition } from "@/components/ui/page-transition";
 import { useTranslation } from "react-i18next";
 import { AiAssistantWidget } from "@/components/ai-assistant-widget";
+import type { Company } from "@/types";
 
 export const Route = createFileRoute("/painel")({
   component: PainelLayout,
@@ -16,13 +18,15 @@ export const Route = createFileRoute("/painel")({
 
 function PainelLayout() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { user, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [initializing, setInitializing] = useState(true);
   const [isBlocked, setIsBlocked] = useState(false);
   const [blockReason, setBlockReason] = useState("");
-  const [company, setCompany] = useState<any>(null);
+  const [company, setCompany] = useState<Company | null>(null);
+  const initializedUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -37,16 +41,36 @@ function PainelLayout() {
 
     async function initAndCheckBilling() {
       if (!user) return;
-      
-      // 1. Get or Create Company
-      const { data: companyData, error } = await supabase
-        .from("companies")
-        .select("*")
-        .eq("user_id", user.id)
-        .maybeSingle();
+      if (initializedUserIdRef.current === user.id) {
+        setInitializing(false);
+        return;
+      }
+      initializedUserIdRef.current = user.id;
 
-      let company = companyData;
-      if (!company && !error) {
+      // 1. Fetch Company, Global Settings & Subscription in parallel to eliminate sequential waterfalls
+      const [companyRes, settingsRes, subscriptionRes] = await Promise.all([
+        supabase
+          .from("companies")
+          .select("*")
+          .eq("user_id", user.id)
+          .maybeSingle(),
+        supabase
+          .from("system_settings")
+          .select("*")
+          .eq("id", "00000000-0000-0000-0000-000000000001")
+          .maybeSingle(),
+        supabase
+          .from("subscriptions")
+          .select("*")
+          .eq("user_id", user.id)
+          .maybeSingle(),
+      ]);
+
+      let company = companyRes.data;
+      const settings = settingsRes.data;
+      const subscription = subscriptionRes.data;
+
+      if (!company && !companyRes.error) {
         const { data: newCompany } = await supabase.from("companies").insert({
           user_id: user.id,
           name: user.user_metadata?.full_name ? `Empresa de ${user.user_metadata.full_name.split(' ')[0]}` : "A Minha Empresa",
@@ -76,6 +100,15 @@ function PainelLayout() {
           }).catch(console.error);
         }
       }
+
+      // Warm shared React Query caches so child pages & AppSidebar mount instantly without re-fetching
+      if (company) {
+        queryClient.setQueryData(["company", user.id], company);
+      }
+      if (settings) {
+        queryClient.setQueryData(["system-settings"], settings);
+      }
+      queryClient.setQueryData(["subscription", user.id], subscription ?? null);
 
       // Set colors
       setCompany(company);
@@ -108,13 +141,6 @@ function PainelLayout() {
 
       // 2. CHECK BILLING LIMITS & SUBSCRIPTION (THE GUARD)
       try {
-        // Obter definições globais
-        const { data: settings } = await supabase
-          .from("system_settings")
-          .select("free_plan_docs_limit, trial_days, maintenance_mode")
-          .eq("id", "00000000-0000-0000-0000-000000000001")
-          .single();
-
         if (settings?.maintenance_mode) {
           setIsBlocked(true);
           setBlockReason(t("layout.maintenance"));
@@ -122,22 +148,17 @@ function PainelLayout() {
           return;
         }
 
-        // Obter subscrição atual da empresa
-        const { data: subscription } = await supabase
-          .from("subscriptions")
-          .select("*")
-          .eq("user_id", user.id)
-          .maybeSingle();
-
         const hasActivePro = subscription && 
                              (subscription.status === "ativo" || subscription.status === "active") && 
                              subscription.valid_until && 
                              new Date(subscription.valid_until) > new Date();
 
         // Se tem Pro ativo, não há limites.
-        if (!hasActivePro) {
+        if (!hasActivePro && company?.id) {
           // A. Verificar Tempo (Trial Days)
-          const daysSinceRegistration = differenceInDays(new Date(), new Date(company.created_at));
+          const daysSinceRegistration = company?.created_at
+            ? differenceInDays(new Date(), new Date(company.created_at))
+            : 0;
           const trialLimit = settings?.trial_days || 30; // Predefinição 30 dias se nulo
 
           if (daysSinceRegistration > trialLimit) {
@@ -182,7 +203,7 @@ function PainelLayout() {
     } else if (!loading) {
       setInitializing(false);
     }
-  }, [user, loading, navigate]);
+  }, [user, loading, navigate, queryClient, t]);
 
   // Enforcement (Redirecionamento)
   useEffect(() => {
@@ -203,7 +224,14 @@ function PainelLayout() {
     );
   }
 
-  if (!user) return null;
+  if (!user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <span className="ml-3 text-sm font-medium text-muted-foreground">A redirecionar para o login...</span>
+      </div>
+    );
+  }
 
   return (
     <SidebarProvider>
@@ -233,7 +261,7 @@ function PainelLayout() {
             <Outlet />
           </PageTransition>
 
-          <AiAssistantWidget company={company} />
+          <AiAssistantWidget company={company ?? undefined} />
         </SidebarInset>
       </div>
     </SidebarProvider>

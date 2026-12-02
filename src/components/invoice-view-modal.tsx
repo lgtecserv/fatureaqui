@@ -4,12 +4,16 @@ import { supabase } from "@/lib/supabase";
 import { DocumentPreview } from "@/components/document-preview";
 import { InvoiceTemplateSelector } from "@/components/invoice-template-selector";
 import { exportElementToPdf, printInvoiceElement } from "@/lib/pdf-export";
-import { Download, Printer, X, Loader2 } from "lucide-react";
+import { exportDocumentDataToVectorPdf } from "@/lib/invoice-vector-pdf";
+import { Download, Printer, Mail, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import type { Company, InvoiceTemplateId } from "@/types";
 import { useProPlan } from "@/hooks/use-pro-plan";
 import { InvoiceLanguageSelector } from "@/components/invoice-language-selector";
 import type { InvoiceLanguage } from "@/lib/invoice-translations";
+import { EmailPromptModal } from "@/components/email-prompt-modal";
+import { sendDocumentByEmail } from "@/lib/document-email";
+import { MT } from "@/lib/format";
 
 interface InvoiceViewModalProps {
   isOpen: boolean;
@@ -21,6 +25,8 @@ interface InvoiceViewModalProps {
 export function InvoiceViewModal({ isOpen, onClose, documentId, company }: InvoiceViewModalProps) {
   const { isPro } = useProPlan();
   const [isExporting, setIsExporting] = useState(false);
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [isEmailPromptOpen, setIsEmailPromptOpen] = useState(false);
   const [documentLanguage, setDocumentLanguage] = useState<InvoiceLanguage>("pt");
   const [selectedTemplate, setSelectedTemplate] = useState<InvoiceTemplateId>(
     (company?.invoice_template as InvoiceTemplateId) || "classic"
@@ -64,38 +70,9 @@ export function InvoiceViewModal({ isOpen, onClose, documentId, company }: Invoi
   const doc = data?.doc;
   const items = data?.items || [];
 
-  const handleDownload = async () => {
-    const el = document.getElementById("modal-pdf-content");
-    if (!el) {
-      toast.error("Elemento para PDF não encontrado");
-      return;
-    }
-
-    setIsExporting(true);
-    const toastId = toast.loading("A gerar PDF em alta resolução...");
-    try {
-      const fileName = (doc?.number || "fatura").replace(/\//g, "-");
-      await exportElementToPdf(el, `${fileName}.pdf`);
-      toast.dismiss(toastId);
-      toast.success("Download do PDF concluído com sucesso!");
-    } catch (err: any) {
-      console.error(err);
-      toast.dismiss(toastId);
-      toast.error(err.message || "Erro ao gerar PDF.");
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  const handlePrint = () => {
-    const el = document.getElementById("modal-pdf-content");
-    if (el) {
-      printInvoiceElement(el, doc?.number || "Fatura");
-    }
-  };
-
   const documentData = {
     type: doc?.type || "FT",
+    status: doc?.status,
     date: doc?.date || "",
     number: doc?.number || "",
     reference_invoice: doc?.reference_invoice || undefined,
@@ -117,16 +94,30 @@ export function InvoiceViewModal({ isOpen, onClose, documentId, company }: Invoi
     address: doc?.client_address || "",
   };
 
-  const formattedItems = items.map((item: any) => ({
-    id: item.id,
-    type: item.type || "produto",
-    description: item.description,
-    unit: item.unit || "un",
-    quantity: item.quantity?.toString() || "1",
-    unit_price: item.unit_price?.toString() || "0",
-    discount_type: item.discount_type || "percentagem",
-    discount_value: item.discount_value?.toString() || "0",
-  }));
+  const formattedItems = items.map(
+    (
+      item: {
+        id?: string;
+        type?: "produto" | "servico";
+        description: string;
+        unit?: string;
+        quantity?: number;
+        unit_price?: number;
+        discount_type?: "percentagem" | "valor";
+        discount_value?: number;
+      },
+      index: number,
+    ) => ({
+      id: item.id || `item-${index}`,
+      type: item.type || "produto",
+      description: item.description,
+      unit: item.unit || "un",
+      quantity: item.quantity?.toString() || "1",
+      unit_price: item.unit_price?.toString() || "0",
+      discount_type: item.discount_type || "percentagem",
+      discount_value: item.discount_value?.toString() || "0",
+    }),
+  );
 
   const calculations = {
     subtotal: doc?.subtotal || 0,
@@ -134,6 +125,115 @@ export function InvoiceViewModal({ isOpen, onClose, documentId, company }: Invoi
     totalIva: doc?.total_iva || 0,
     totalIspc: doc?.total_ispc || 0,
     total: doc?.total || 0,
+  };
+
+  const handleDownload = async () => {
+    setIsExporting(true);
+    const toastId = toast.loading("A preparar PDF...");
+    try {
+      const fileName = (doc?.number || "fatura").replace(/\//g, "-");
+      const vectorOk = await exportDocumentDataToVectorPdf({
+        language: documentLanguage,
+        template: selectedTemplate,
+        company: company || null,
+        client: clientData,
+        documentData,
+        items: formattedItems,
+        calculations,
+        hasIva: doc?.has_iva ?? true,
+        ivaRate: doc?.iva_rate ?? 16,
+        hasIspc: doc?.has_ispc ?? false,
+        ispcRate: doc?.ispc_rate ?? 3,
+        filename: `${fileName}.pdf`,
+      });
+      if (!vectorOk) {
+        const el = document.getElementById("modal-pdf-content");
+        if (!el) throw new Error("Elemento para PDF não encontrado");
+        await exportElementToPdf(el, `${fileName}.pdf`);
+      }
+      toast.dismiss(toastId);
+      toast.success("Download do PDF concluído com sucesso!");
+    } catch (err: unknown) {
+      console.error(err);
+      toast.dismiss(toastId);
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar PDF.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handlePrint = () => {
+    const el = document.getElementById("modal-pdf-content");
+    if (el) {
+      printInvoiceElement(el, doc?.number || "Fatura");
+    }
+  };
+
+  const executeEmailSend = async (targetEmail: string, customMessage?: string) => {
+    const el = document.getElementById("modal-pdf-content");
+
+    setIsSendingEmail(true);
+    const toastId = toast.loading(`A enviar PDF para ${targetEmail}...`);
+    try {
+      const fileName = (doc?.number || "documento").replace(/\//g, "-");
+      const docTypeLabels: Record<string, string> = {
+        FT: "Factura",
+        VD: "Venda a Dinheiro",
+        RC: "Recibo",
+        NC: "Nota de Crédito",
+        ND: "Nota de Débito",
+        CT: "Cotação",
+        GR: "Guia de Remessa",
+      };
+      const result = await sendDocumentByEmail({
+        element: el,
+        vectorInvoiceOptions: {
+          language: documentLanguage,
+          template: selectedTemplate,
+          company: company || null,
+          client: clientData,
+          documentData,
+          items: formattedItems,
+          calculations,
+          hasIva: doc?.has_iva ?? true,
+          ivaRate: doc?.iva_rate ?? 16,
+          hasIspc: doc?.has_ispc ?? false,
+          ispcRate: doc?.ispc_rate ?? 3,
+          filename: `${fileName}.pdf`,
+        },
+        toEmail: targetEmail,
+        toName: doc?.client_name || undefined,
+        documentNumber: doc?.number || undefined,
+        documentType: docTypeLabels[doc?.type || ""] || doc?.type || "Documento",
+        message: customMessage,
+        companyName: company?.name || undefined,
+        companyEmail: company?.email || undefined,
+        companyPhone: company?.phone || undefined,
+        companyLogoUrl: company?.logo_url || undefined,
+        totalAmount: typeof doc?.total === "number" ? MT(doc.total) : undefined,
+        filename: `${fileName}.pdf`,
+      });
+
+      toast.dismiss(toastId);
+      if (!result.success) {
+        toast.error(result.error || "Erro ao enviar email.");
+        return;
+      }
+
+      toast.success(`Documento enviado para ${result.sentTo || targetEmail}!`);
+      setIsEmailPromptOpen(false);
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
+
+  const handleSendEmailClick = () => {
+    const registeredEmail = doc?.client_email?.trim();
+    if (registeredEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(registeredEmail)) {
+      void executeEmailSend(registeredEmail);
+    } else {
+      setIsEmailPromptOpen(true);
+    }
   };
 
   return (
@@ -157,6 +257,15 @@ export function InvoiceViewModal({ isOpen, onClose, documentId, company }: Invoi
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              onClick={handleSendEmailClick}
+              disabled={isLoading || isSendingEmail}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-semibold text-foreground hover:bg-muted transition disabled:opacity-50"
+              title="Enviar Documento por Email"
+            >
+              {isSendingEmail ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+              <span className="hidden sm:inline">{isSendingEmail ? "Enviando..." : "Email"}</span>
+            </button>
             <button
               onClick={handlePrint}
               disabled={isLoading}
@@ -233,6 +342,16 @@ export function InvoiceViewModal({ isOpen, onClose, documentId, company }: Invoi
         </div>
 
       </div>
+
+      <EmailPromptModal
+        isOpen={isEmailPromptOpen}
+        onClose={() => setIsEmailPromptOpen(false)}
+        onConfirm={executeEmailSend}
+        initialEmail={doc?.client_email || ""}
+        recipientName={doc?.client_name || undefined}
+        documentLabel={doc?.number || undefined}
+        isSending={isSendingEmail}
+      />
     </div>
   );
 }

@@ -1,22 +1,26 @@
 import React, { useState, useRef, useEffect } from "react";
-import { 
-  Sparkles, 
-  X, 
-  Send, 
-  RotateCcw, 
-  Copy, 
-  Check, 
-  Bot, 
-  User, 
-  Loader2, 
-  FileText, 
-  CreditCard, 
-  ShieldCheck, 
+import {
+  Sparkles,
+  X,
+  Send,
+  RotateCcw,
+  Copy,
+  Check,
+  Bot,
+  User,
+  Loader2,
+  FileText,
+  CreditCard,
+  ShieldCheck,
   HelpCircle,
-  Lightbulb,
-  Building2,
-  Compass
+  Compass,
+  Maximize2,
+  Minimize2,
+  AlertCircle,
+  RefreshCw,
+  PenLine,
 } from "lucide-react";
+import { useLocation } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
 
@@ -25,62 +29,118 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   timestamp: Date;
+  isError?: boolean;
+  retryQuery?: string;
 }
 
 interface AiAssistantWidgetProps {
   company?: {
     id?: string;
-    name?: string;
-    nuit?: string;
-    city?: string;
-    email?: string;
-    phone?: string;
-    currency?: string;
-    bank_name?: string;
-    account_number?: string;
-  };
+    name?: string | null;
+    nuit?: string | null;
+    address?: string | null;
+    city?: string | null;
+    province?: string | null;
+    country?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    website?: string | null;
+    currency?: string | null;
+    bank_name?: string | null;
+    bank_account?: string | null;
+    bank_iban?: string | null;
+    mpesa_number?: string | null;
+    emola_number?: string | null;
+  } | null;
 }
 
-// Clean markdown text safely into HTML without any raw '#' or formatting bugs
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function parseInline(str: string): string {
+  return escapeHtml(str)
+    .replace(/\*\*(.*?)\*\*/g, '<strong class="font-semibold text-foreground">$1</strong>')
+    .replace(/\*(.*?)\*/g, '<em class="italic">$1</em>')
+    .replace(/`([^`]+)`/g, '<code class="bg-muted px-1 py-0.5 rounded text-xs font-mono">$1</code>');
+}
+
+// Render rich markdown cleanly (headings, lists, blockquotes, fenced code blocks, dividers)
 function renderFormattedText(text: string) {
   const lines = text.split("\n");
   const formattedElements: React.ReactNode[] = [];
 
   let currentList: string[] = [];
   let isNumberedList = false;
+  let inCodeBlock = false;
+  let codeLines: string[] = [];
 
   const flushList = () => {
     if (currentList.length > 0) {
       if (isNumberedList) {
         formattedElements.push(
-          <ol key={`ol-${formattedElements.length}`} className="list-decimal pl-5 my-2 space-y-1.5 text-xs sm:text-sm">
+          <ol
+            key={`ol-${formattedElements.length}`}
+            className="list-decimal pl-5 my-2 space-y-1.5 text-xs sm:text-sm"
+          >
             {currentList.map((item, idx) => (
               <li key={idx} dangerouslySetInnerHTML={{ __html: item }} />
             ))}
-          </ol>
+          </ol>,
         );
       } else {
         formattedElements.push(
-          <ul key={`ul-${formattedElements.length}`} className="list-disc pl-5 my-2 space-y-1 text-xs sm:text-sm">
+          <ul
+            key={`ul-${formattedElements.length}`}
+            className="list-disc pl-5 my-2 space-y-1 text-xs sm:text-sm"
+          >
             {currentList.map((item, idx) => (
               <li key={idx} dangerouslySetInnerHTML={{ __html: item }} />
             ))}
-          </ul>
+          </ul>,
         );
       }
       currentList = [];
     }
   };
 
-  const parseInline = (str: string) => {
-    return str
-      .replace(/\*\*(.*?)\*\*/g, '<strong class="font-semibold text-foreground">$1</strong>')
-      .replace(/\*(.*?)\*/g, '<em class="italic">$1</em>')
-      .replace(/`([^`]+)`/g, '<code class="bg-muted px-1 py-0.5 rounded text-xs font-mono">$1</code>');
+  const flushCode = () => {
+    if (codeLines.length > 0) {
+      formattedElements.push(
+        <pre
+          key={`code-${formattedElements.length}`}
+          className="my-2 rounded-xl bg-muted/80 border border-border p-3 text-xs font-mono overflow-x-auto text-foreground"
+        >
+          <code>{codeLines.join("\n")}</code>
+        </pre>,
+      );
+      codeLines = [];
+    }
   };
 
   lines.forEach((line, index) => {
     const trimmed = line.trim();
+
+    if (trimmed.startsWith("```")) {
+      flushList();
+      if (inCodeBlock) {
+        flushCode();
+        inCodeBlock = false;
+      } else {
+        inCodeBlock = true;
+      }
+      return;
+    }
+
+    if (inCodeBlock) {
+      codeLines.push(line);
+      return;
+    }
 
     if (!trimmed) {
       flushList();
@@ -88,39 +148,41 @@ function renderFormattedText(text: string) {
       return;
     }
 
-    // Dividers
     if (trimmed === "---" || trimmed === "***" || trimmed === "___") {
       flushList();
       formattedElements.push(<hr key={`hr-${index}`} className="my-2.5 border-border/60" />);
       return;
     }
 
-    // Blockquotes
     if (trimmed.startsWith("> ")) {
       flushList();
       const quoteText = trimmed.replace(/^>\s*/, "");
       formattedElements.push(
-        <div key={`quote-${index}`} className="border-l-3 border-emerald-500 bg-muted/30 px-3 py-1.5 my-2 rounded-r-lg text-xs sm:text-sm text-foreground/90 italic">
+        <div
+          key={`quote-${index}`}
+          className="border-l-3 border-emerald-500 bg-muted/30 px-3 py-1.5 my-2 rounded-r-lg text-xs sm:text-sm text-foreground/90 italic"
+        >
           <div dangerouslySetInnerHTML={{ __html: parseInline(quoteText) }} />
-        </div>
+        </div>,
       );
       return;
     }
 
-    // Headers - completely strip any #, ##, ###, ####, or # # # #
     const headerMatch = trimmed.match(/^(?:#\s*){1,6}(.*)$/);
     if (headerMatch) {
       flushList();
       const headingClean = headerMatch[1].trim();
       formattedElements.push(
-        <h4 key={`h-${index}`} className="font-bold text-sm sm:text-base mt-2.5 mb-1 text-foreground leading-snug">
+        <h4
+          key={`h-${index}`}
+          className="font-bold text-sm sm:text-base mt-2.5 mb-1 text-foreground leading-snug"
+        >
           {headingClean}
-        </h4>
+        </h4>,
       );
       return;
     }
 
-    // Bullet lists
     if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
       if (isNumberedList) flushList();
       isNumberedList = false;
@@ -128,7 +190,6 @@ function renderFormattedText(text: string) {
       return;
     }
 
-    // Numbered lists
     const matchNumber = trimmed.match(/^(\d+)\.\s+(.*)/);
     if (matchNumber) {
       if (!isNumberedList) flushList();
@@ -137,262 +198,44 @@ function renderFormattedText(text: string) {
       return;
     }
 
-    // Regular paragraph
     flushList();
     formattedElements.push(
-      <p 
-        key={`p-${index}`} 
+      <p
+        key={`p-${index}`}
         className="leading-relaxed text-xs sm:text-sm my-0.5 text-foreground/90"
-        dangerouslySetInnerHTML={{ __html: parseInline(line) }} 
-      />
+        dangerouslySetInnerHTML={{ __html: parseInline(line) }}
+      />,
     );
   });
 
+  flushCode();
   flushList();
   return formattedElements;
 }
 
-// Comprehensive intelligent understanding engine for FatureAqui and business operations
-function generateSmartFallback(prompt: string, company?: AiAssistantWidgetProps["company"]): string {
-  const p = prompt.toLowerCase().trim();
-  const companyName = company?.name || "A sua empresa";
-  const currency = company?.currency || "MZN";
-
-  // 1. Meta / Conversational / Frustration check: user asking if AI can answer what was asked
-  if (
-    p.includes("consegue responder") || 
-    p.includes("responder o que") || 
-    p.includes("nao respondeu") || 
-    p.includes("não respondeu") ||
-    p.includes("outra coisa") ||
-    p.includes("preste atencao") ||
-    p.includes("preste atenção") ||
-    p.includes("voce consegue") ||
-    p.includes("você consegue")
-  ) {
-    return `Peço desculpa pela resposta anterior. Estou aqui com total atenção para responder exatamente ao que precisa.
-
-Por favor, diga-me: qual é a dúvida ou o que gostaria de realizar agora para a **${companyName}**?
-
-Posso orientar sobre qualquer item do sistema (como alterar o logótipo, carimbo, M-Pesa, emitir faturas ou exportar em várias línguas) ou ajudar em redação comercial e cálculos de faturação. Estou pronto para ajudar!`;
-  }
-
-  // 2. LOGÓTIPO DA EMPRESA (Onde alterar, como mudar)
-  if (
-    p.includes("logotipo") || 
-    p.includes("logótipo") || 
-    p.includes("logo") || 
-    p.includes("logomarca") || 
-    p.includes("imagem da empresa") ||
-    p.includes("foto da empresa")
-  ) {
-    return `Para alterar ou carregar o **logótipo da empresa**:
-
-1. Aceda ao menu lateral esquerdo e clique em **Definições** (ou clique no seu perfil no canto inferior esquerdo).
-2. Na secção principal de **Dados da Empresa**, localize o campo **Logótipo da Empresa**.
-3. Clique em **Carregar Logótipo** e selecione o ficheiro no seu computador ou telemóvel (formatos recomendados: PNG com fundo transparente ou JPG de boa resolução).
-4. Clique em **Guardar Alterações** no fundo da página.
-
-Assim que gravar, o novo logótipo aparecerá automaticamente em todas as novas faturas, cotações, vendas a dinheiro e recibos emitidos!`;
-  }
-
-  // 3. CARIMBO DA EMPRESA (Onde alterar, formato, tamanho)
-  if (p.includes("carimbo") || p.includes("selo")) {
-    return `Para configurar ou personalizar o **carimbo da sua empresa**:
-
-1. Aceda ao menu lateral e clique em **Definições**.
-2. Desça até à secção **Carimbo da Empresa**.
-3. Pode optar por:
-   - **Carimbo Digital Automático:** O sistema gera um carimbo circular oficial contendo o nome da sua empresa, NUIT e Localidade.
-   - **Carregar Imagem de Carimbo:** Caso tenha o carimbo físico digitalizado, pode carregar o ficheiro em PNG transparente.
-4. Clique em **Guardar Alterações**.
-
-O carimbo foi calibrado para um tamanho compacto e proporcional (82px), garantindo autenticidade no documento sem ocupar espaço excessivo.`;
-  }
-
-  // 4. M-PESA E E-MOLA (Onde configurar pagamentos móveis)
-  if (p.includes("mpesa") || p.includes("m-pesa") || p.includes("emola") || p.includes("e-mola")) {
-    return `Para registar ou alterar as suas contas de **M-Pesa** e **e-Mola**:
-
-1. Aceda ao menu lateral em **Definições**.
-2. Na secção **Métodos de Pagamento / Pagamentos Móveis**, preencha:
-   - **Contacto M-Pesa** e o **Nome do Titular**.
-   - **Contacto e-Mola** e o **Nome do Titular**.
-3. Clique em **Guardar Alterações**.
-
-Estes dados serão incluídos nas coordenadas de pagamento de todas as suas **Faturas (FT)** e **Cotações / Proformas (CT)**.`;
-  }
-
-  // 5. DADOS BANCÁRIOS (Banco, Conta, NIB)
-  if (
-    p.includes("dados bancarios") || 
-    p.includes("dados bancários") || 
-    p.includes("coordenadas bancarias") || 
-    p.includes("coordenadas bancárias") ||
-    (p.includes("banco") && (p.includes("onde") || p.includes("alterar") || p.includes("colocar") || p.includes("configurar"))) ||
-    p.includes("nib") || 
-    p.includes("numero de conta") || 
-    p.includes("número de conta")
-  ) {
-    return `Para registar ou atualizar os seus **dados bancários**:
-
-1. Aceda ao menu lateral em **Definições**.
-2. Localize a secção **Dados Bancários**.
-3. Insira o **Nome do Banco** (ex: Millennium BIM, BCI, Standard Bank, Moza Banco), o **Número de Conta** e o **NIB**.
-4. Clique em **Guardar Alterações**.
-
-Os dados bancários serão exibidos nos documentos que exigem liquidação (como Faturas e Cotações) e ocultados automaticamente em documentos que já foram pagos no ato (como Venda a Dinheiro e Recibos).`;
-  }
-
-  // 6. MODELOS DE FACTURA (Como alternar, onde escolher, modelos PRO)
-  if (
-    p.includes("modelo") || 
-    p.includes("modelos") || 
-    p.includes("template") || 
-    p.includes("onda") || 
-    p.includes("corporativo") || 
-    p.includes("geométrico") || 
-    p.includes("geometrico") || 
-    p.includes("boutique")
-  ) {
-    return `O FatureAqui dispõe de 5 modelos de fatura profissionais e personalizáveis:
-
-- **Ao emitir um documento:** Na página de criação da fatura, utilize o seletor **Alternar Modelo** na barra superior da pré-visualização para escolher entre os modelos *Onda*, *Corporativo*, *Moderno*, *Geométrico* e *Boutique*.
-- **Definições da Empresa:** Em **Definições**, pode definir o seu modelo favorito como padrão para todas as futuras emissões.
-- **Identidade Visual:** Todos os modelos adotam automaticamente a cor da marca da **${companyName}**.`;
-  }
-
-  // 7. LÍNGUAS DA FACTURA (Português, Inglês, Chinês, Espanhol)
-  if (
-    p.includes("lingua") || 
-    p.includes("língua") || 
-    p.includes("idioma") || 
-    p.includes("ingles") || 
-    p.includes("inglês") || 
-    p.includes("chines") || 
-    p.includes("chinês") || 
-    p.includes("espanhol") || 
-    p.includes("traduz")
-  ) {
-    return `Pode emitir faturas em 4 idiomas no FatureAqui:
-
-- **Português (MZ/PT):** Padrão oficial nacional.
-- **Inglês (EN):** Ideal para clientes internacionais e embaixadas.
-- **Chinês (ZH):** Para investidores e empresas parceiras chinesas.
-- **Espanhol (ES):** Para transações regionais e cooperação internacional.
-
-**Como alternar o idioma:**
-Ao criar ou visualizar um documento, clique no seletor com as bandeiras no topo da pré-visualização: **[PT | EN | ZH | ES]**. Todos os termos técnicos, cabeçalhos, totais e notas fiscais serão traduzidos de imediato.`;
-  }
-
-  // 8. ONDE ENCONTRAR / NAVEGAÇÃO GERAL NO SISTEMA
-  if (p.includes("onde fica") || p.includes("onde encontro") || p.includes("onde posso") || p.includes("onde alterar") || p.includes("como ir")) {
-    if (p.includes("cliente")) {
-      return `Para gerir os seus clientes: aceda ao menu lateral em **Clientes**. Para cadastrar um novo, clique no botão **Novo Cliente** no topo direito ou utilize o ícone (+) direto no formulário de emissão.`;
-    }
-    if (p.includes("fatura") || p.includes("factura") || p.includes("documento") || p.includes("emitir")) {
-      return `Para emitir ou consultar faturas: aceda ao menu lateral em **Documentos**. Para criar um novo documento, clique em **Nova Factura** (ou aceda a \`/painel/facturacao/nova\`).`;
-    }
-    if (p.includes("produto") || p.includes("serviço") || p.includes("servico") || p.includes("artigo") || p.includes("preço") || p.includes("preco")) {
-      return `Para gerir produtos e serviços: aceda ao menu lateral em **Artigos & Serviços**. Pode cadastrar produtos ou serviços com preços pré-fixados e unidades de medida.`;
-    }
-    if (p.includes("assinatura") || p.includes("plano") || p.includes("pagar plano") || p.includes("pro")) {
-      return `Para consultar ou renovar a sua assinatura: aceda ao menu lateral em **Assinatura**. Lá poderá ver o estado do seu plano e os dados para pagamento via M-Pesa, e-Mola ou Banco.`;
-    }
-    if (p.includes("comunidade") || p.includes("mensagem") || p.includes("chat")) {
-      return `Para aceder à rede de empresas e mensagens: aceda ao menu lateral em **Comunidade**. Poderá ver publicações da rede e aceder à aba de **Mensagens** para conversar com outras empresas.`;
+async function extractInvokeErrorMessage(error: unknown): Promise<string> {
+  if (!error) return "Erro desconhecido ao comunicar com a IA.";
+  const errObj = error as { message?: string; context?: Response };
+  if (errObj.context && typeof errObj.context.json === "function") {
+    try {
+      const body = await errObj.context.clone().json();
+      if (body?.error) return String(body.error);
+    } catch {
+      try {
+        const txt = await errObj.context.clone().text();
+        if (txt) return txt;
+      } catch {
+        // ignore parse failure
+      }
     }
   }
-
-  // 9. MENSAGENS DE COBRANÇA
-  if (p.includes("cobr") || p.includes("vencid") || p.includes("atraso") || p.includes("lembrete de pagamento")) {
-    return `Aqui tem minutas prontas e profissionais de cobrança para a **${companyName}**, sem termos agressivos e focadas em resultados:
-
-**Opção 1: Lembrete Amigável (1 a 5 dias após vencimento)**
-"Estimado(a) Cliente, esperamos que este contacto o(a) encontre bem. Gostaríamos de recordar que a fatura relativa aos serviços prestados pela ${companyName} atingiu a data de vencimento. Se o pagamento já tiver sido efetuado, solicitamos a gentileza de ignorar este aviso ou remeter o respetivo comprovativo. Ficamos ao seu dispor para qualquer apoio."
-
-**Opção 2: Aviso Formal com Prazo (10 a 15 dias de atraso)**
-"Exmo.(a) Senhor(a), vimos por este meio solicitar a regularização do pagamento pendente no valor acordado, referente à fatura com vencimento ultrapassado. Solicitamos a liquidação num prazo de 48 horas através dos nossos dados bancários ou M-Pesa. Agradecemos a sua pronta colaboração para evitarmos encargos moratórios."
-
-**Opção 3: Aviso Pré-Contencioso (Acima de 20 dias)**
-"Prezado(a) Cliente, comunicamos que até à data não acusamos a liquidação da fatura pendente. Solicitamos a regularização imediata do valor em aberto para evitar a suspensão temporária dos fornecimentos e o encaminhamento para o departamento jurídico. Caso já tenha regularizado, por favor envie o comprovativo com urgência."`;
-  }
-
-  // 10. TERMOS E CONDIÇÕES PARA FATURAS
-  if (p.includes("termo") || p.includes("observa") || p.includes("condiç") || p.includes("prazo")) {
-    return `Aqui está uma minuta jurídica e comercial pronta para colocar no campo **Observações / Termos** da sua fatura:
-
-1. **Prazo de Pagamento:** O valor faturado deve ser liquidado no prazo de **15 dias** a contar da data de emissão.
-2. **Identificação do Pagamento:** Solicitamos a indicação do número deste documento no descritivo da transferência bancária ou no envio via M-Pesa / e-Mola.
-3. **Reserva de Propriedade:** Os bens ou serviços faturados permanecem sob reserva de propriedade de **${companyName}** até à sua liquidação integral.
-4. **Juros de Mora:** Após a data limite de vencimento, reserva-se o direito de aplicação de juros moratórios legais à taxa em vigor.`;
-  }
-
-  // 11. DESCRIÇÃO DE PRODUTOS E SERVIÇOS
-  if (
-    p.includes("descrever") || 
-    p.includes("descri") || 
-    p.includes("como descrevo") || 
-    p.includes("linha da fatura") ||
-    p.includes("texto para servico") ||
-    p.includes("texto para serviço")
-  ) {
-    return `Para que as suas faturas tenham clareza total perante clientes e a Autoridade Tributária, utilize descrições objetivas:
-
-**Serviços de Informática e Suporte de TI:**
-"Prestação de serviços de assistência técnica informática e manutenção preventiva de infraestrutura de rede e equipamentos, referente ao período de [Mês/Ano]."
-
-**Consultoria e Assessoria Empresarial:**
-"Serviços especializados de consultoria em gestão comercial, otimização de processos internos e elaboração de relatório de diagnóstico."
-
-**Climatização e Ar-Condicionado:**
-"Manutenção preventiva e higienização de unidades de ar-condicionado (Splits), incluindo limpeza de filtros, verificação de circuitos elétricos e carga de gás refrigerante."
-
-**Criação de Website e Soluções Digitais:**
-"Desenvolvimento e implementação de website institucional responsivo, incluindo otimização de velocidade, certificação SSL e configuração de contas de correio eletrónico."
-
-**Serviços Jurídicos / Contabilidade:**
-"Honorários profissionais relativos aos serviços de assessoria contabilística e fiscal mensal, incluindo processamento de salários e submissão de declarações fiscais."`;
-  }
-
-  // 12. LEGISLAÇÃO FISCAL EM MOÇAMBIQUE (FT vs VD, IVA, ISPC)
-  if (
-    p.includes("ft") || 
-    p.includes("vd") || 
-    p.includes("recibo") || 
-    p.includes("iva") || 
-    p.includes("ispc") || 
-    p.includes("retenção") || 
-    p.includes("retencao") || 
-    p.includes("diferença") || 
-    p.includes("diferenca") || 
-    p.includes("fiscal")
-  ) {
-    return `Guia Prático de Faturação em Moçambique:
-
-1. **Fatura (FT):** Documento para vendas a crédito (com prazo de liquidação futuro). Exige obrigatoriamente as coordenadas para pagamento e gera pendente de conta corrente.
-2. **Venda a Dinheiro (VD):** Emitida exclusivamente quando a mercadoria ou serviço é pago no ato. Serve de recibo imediato e não apresenta coordenadas de pagamento pendente.
-3. **Cotação / Proforma (CT):** Proposta comercial para aprovação prévia do cliente; não possui valor fiscal de dívida até ser faturada.
-4. **Recibo (RC):** Comprovativo de pagamento de uma fatura emitida anteriormente.
-5. **IVA (16%):** Taxa normal aplicada à generalidade das operações em Moçambique, salvo isenções previstas no Código do IVA (Art. 9).
-6. **ISPC (3%):** Imposto Simplificado para Pequenos Contribuintes com volume de negócios até 2.500.000 MT/ano, aplicável a Vendas a Dinheiro.`;
-  }
-
-  // 13. Resposta Geral Contextualizada e Atenciosa
-  return `Compreendi a sua mensagem relativamente a: *"${prompt}"*.
-
-Como assistente de gestão e faturação da **${companyName}**, posso orientá-lo(a) em:
-
-- **Localização de Funcionalidades:** Indicar exatamente onde fica qualquer configuração (logótipo, carimbo, M-Pesa, clientes, modelos e línguas).
-- **Elaboração de Documentos:** Redigir termos de pagamento, propostas comerciais ou descrições técnicas de serviços.
-- **Comunicação com Clientes:** Escrever mensagens de cobrança amigáveis ou formais.
-- **Fiscalidade e Cálculos:** Esclarecer taxas de IVA, retenções e regras de emissão de faturas em Moçambique.
-
-Por favor, especifique o que pretende realizar e darei a resposta passo a passo!`;
+  return errObj.message || "Falha de comunicação com o serviço de IA.";
 }
 
 export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
+  const location = useLocation();
   const [isOpen, setIsOpen] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [inputPrompt, setInputPrompt] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -401,9 +244,9 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
     {
       id: "welcome",
       role: "assistant",
-      content: `Olá! Sou o **Assistente Inteligente FatureAqui**.\n\nComo posso ajudar a **${company?.name || "sua empresa"}** hoje? Posso localizar qualquer item no sistema, redigir termos para faturas, criar mensagens de cobrança ou redigir descrições para os seus serviços.`,
-      timestamp: new Date()
-    }
+      content: `Olá! Sou o **Assistente de IA do FatureAqui**.\n\nEstou disponível sem limitações para ajudar a **${company?.name || "sua empresa"}** em qualquer assunto — tal como o ChatGPT: pode pedir para **redigir textos, emails, propostas ou publicações**, tirar dúvidas gerais de negócio/RH/marketing, ou pedir ajuda passo a passo sobre **qualquer funcionalidade do sistema** (Faturas, Recibos, Contratos, Rascunhos, Definições, etc.).`,
+      timestamp: new Date(),
+    },
   ]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -433,66 +276,85 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
       id: Date.now().toString(),
       role: "user",
       content: query,
-      timestamp: new Date()
+      timestamp: new Date(),
     };
 
-    setMessages(prev => [...prev, userMessage]);
-    setInputPrompt("");
+    const nextMessages = [...messages, userMessage];
+    setMessages(nextMessages);
+    if (!textToSend) setInputPrompt("");
     setIsLoading(true);
 
     try {
       const companyContext = {
         name: company?.name || "A Minha Empresa",
         nuit: company?.nuit || "",
+        address: company?.address || "",
         city: company?.city || "",
-        currency: company?.currency || "MZN",
+        province: company?.province || "",
+        country: company?.country || "Moçambique",
         email: company?.email || "",
+        phone: company?.phone || "",
+        website: company?.website || "",
+        currency: company?.currency || "MZN",
+        bank_name: company?.bank_name || "",
+        bank_account: company?.bank_account || "",
+        bank_iban: company?.bank_iban || "",
+        mpesa_number: company?.mpesa_number || "",
+        emola_number: company?.emola_number || "",
       };
 
-      const apiHistory = messages.concat(userMessage).map(m => ({
-        role: m.role,
-        content: m.content
-      }));
+      const apiHistory = nextMessages
+        .filter((m) => !m.isError)
+        .slice(-20)
+        .map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
 
-      let responseText = "";
-      try {
-        const { data, error } = await supabase.functions.invoke("ai-assistant", {
-          body: {
-            messages: apiHistory,
-            companyContext
-          }
-        });
+      const { data, error } = await supabase.functions.invoke("ai-assistant", {
+        body: {
+          mode: "chat",
+          messages: apiHistory,
+          companyContext,
+          currentRoute: location.pathname,
+        },
+      });
 
-        if (!error && data?.content) {
-          responseText = data.content;
-        }
-      } catch (e) {
-        // Fallback silently to our high-accuracy local engine
+      if (error) {
+        const detailed = await extractInvokeErrorMessage(error);
+        throw new Error(detailed);
       }
 
-      if (!responseText) {
-        await new Promise(r => setTimeout(r, 400));
-        responseText = generateSmartFallback(query, company);
+      if (data?.error) {
+        throw new Error(String(data.error));
       }
 
-      const assistantMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        role: "assistant",
-        content: responseText,
-        timestamp: new Date()
-      };
+      if (!data?.content) {
+        throw new Error("O serviço de IA retornou uma resposta vazia.");
+      }
 
-      setMessages(prev => [...prev, assistantMessage]);
-    } catch (err: any) {
-      const fallbackText = generateSmartFallback(query, company);
-      setMessages(prev => [
+      setMessages((prev) => [
         ...prev,
         {
           id: (Date.now() + 1).toString(),
           role: "assistant",
-          content: fallbackText,
-          timestamp: new Date()
-        }
+          content: data.content,
+          timestamp: new Date(),
+        },
+      ]);
+    } catch (err: unknown) {
+      const errMsg =
+        err instanceof Error ? err.message : "Não foi possível obter resposta da IA.";
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: (Date.now() + 1).toString(),
+          role: "assistant",
+          content: `Não foi possível processar o seu pedido neste momento.\n\n**Detalhe técnico:** ${errMsg}\n\nVerifique se a Edge Function \`ai-assistant\` está publicada no Supabase com a \`OPENAI_API_KEY\` ativa.`,
+          timestamp: new Date(),
+          isError: true,
+          retryQuery: query,
+        },
       ]);
     } finally {
       setIsLoading(false);
@@ -507,18 +369,38 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
   };
 
   const quickPrompts = [
-    { label: "Onde alterar o Logótipo", icon: Building2, query: "Onde posso alterar a logotipo da empresa no sistema?" },
-    { label: "Configurar M-Pesa", icon: CreditCard, query: "Onde configuro as contas de M-Pesa e e-Mola?" },
-    { label: "Mensagem de Cobrança", icon: FileText, query: "Crie uma mensagem amigável de cobrança para fatura em atraso" },
-    { label: "Termos para Fatura", icon: Compass, query: "Escreva termos e condições de pagamento para colocar na fatura" }
+    {
+      label: "Redigir texto / proposta",
+      icon: PenLine,
+      query:
+        "Escreva uma proposta comercial profissional apresentando os serviços da nossa empresa para um novo cliente.",
+    },
+    {
+      label: "Mensagem de Cobrança",
+      icon: FileText,
+      query:
+        "Crie uma mensagem educada e profissional para cobrar uma fatura vencida pelo WhatsApp e por email.",
+    },
+    {
+      label: "Ajuda no Sistema",
+      icon: Compass,
+      query:
+        "Explique como funcionam Rascunhos, Retificações (NC/ND), Recibos e o Ganho Real aqui no FatureAqui.",
+    },
+    {
+      label: "Configurar Pagamentos",
+      icon: CreditCard,
+      query: "Onde configuro o logótipo, dados bancários, M-Pesa e e-Mola da minha empresa?",
+    },
   ];
 
   return (
     <>
-      {/* Floating Trigger Button - Responsive & Non-intrusive on Mobile */}
+      {/* Floating Trigger Button */}
       <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40">
         {!isOpen && (
           <button
+            type="button"
             onClick={() => setIsOpen(true)}
             aria-label="Abrir Assistente de IA"
             className="group relative flex items-center gap-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white w-12 h-12 sm:w-auto sm:h-auto sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 border border-white/20 justify-center"
@@ -537,10 +419,14 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
         )}
       </div>
 
-      {/* Chat Window Dialog - Fully Responsive for Mobile & Desktop */}
+      {/* Chat Window Dialog */}
       {isOpen && (
-        <div 
-          className="fixed inset-x-2 bottom-2 sm:inset-auto sm:bottom-4 sm:right-4 z-50 w-auto sm:w-[440px] h-[84vh] sm:h-[600px] bg-background border border-border/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-200"
+        <div
+          className={`fixed z-50 bg-background border border-border/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-200 transition-all ${
+            isExpanded
+              ? "inset-3 sm:inset-6 w-auto h-auto"
+              : "inset-x-2 bottom-2 sm:inset-auto sm:bottom-4 sm:right-4 w-auto sm:w-[460px] h-[84vh] sm:h-[620px]"
+          }`}
           role="dialog"
           aria-modal="true"
         >
@@ -556,21 +442,30 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                 </div>
                 <p className="text-[11px] text-emerald-100 truncate">
-                  {company?.name ? `${company.name}` : "Apoio Inteligente"}
+                  {company?.name ? `${company.name} · IA Aberta` : "IA Aberta & Apoio Empresarial"}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
               <button
+                type="button"
+                onClick={() => setIsExpanded((v) => !v)}
+                title={isExpanded ? "Reduzir janela" : "Expandir janela"}
+                className="hidden sm:inline-flex p-1.5 rounded-lg hover:bg-white/10 text-emerald-100 hover:text-white transition-colors"
+              >
+                {isExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setMessages([
                     {
                       id: "welcome-reset",
                       role: "assistant",
-                      content: `Conversa reiniciada. Como posso ajudar a **${company?.name || "sua empresa"}** agora?`,
-                      timestamp: new Date()
-                    }
+                      content: `Conversa reiniciada. Pergunte o que precisar ou peça qualquer texto, análise ou orientação para a **${company?.name || "sua empresa"}**!`,
+                      timestamp: new Date(),
+                    },
                   ]);
                 }}
                 title="Limpar conversa"
@@ -579,6 +474,7 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
                 <RotateCcw className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={() => setIsOpen(false)}
                 title="Fechar"
                 className="p-1.5 rounded-lg hover:bg-white/10 text-emerald-100 hover:text-white transition-colors"
@@ -596,8 +492,14 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
                 className={`flex gap-2 sm:gap-2.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
               >
                 {msg.role === "assistant" && (
-                  <div className="w-7 h-7 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-200/50 mt-0.5">
-                    <Bot className="w-4 h-4" />
+                  <div
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 border mt-0.5 ${
+                      msg.isError
+                        ? "bg-destructive/10 text-destructive border-destructive/30"
+                        : "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border-emerald-200/50"
+                    }`}
+                  >
+                    {msg.isError ? <AlertCircle className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
                   </div>
                 )}
 
@@ -605,35 +507,51 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
                   className={`group relative max-w-[88%] sm:max-w-[85%] rounded-2xl px-3.5 py-2.5 shadow-xs text-sm ${
                     msg.role === "user"
                       ? "bg-primary text-primary-foreground rounded-tr-none ml-4 sm:ml-6"
-                      : "bg-card border border-border/70 text-card-foreground rounded-tl-none mr-1 sm:mr-2"
+                      : msg.isError
+                        ? "bg-destructive/5 border border-destructive/30 text-card-foreground rounded-tl-none mr-1 sm:mr-2"
+                        : "bg-card border border-border/70 text-card-foreground rounded-tl-none mr-1 sm:mr-2"
                   }`}
                 >
                   {msg.role === "assistant" ? (
                     <div>
-                      <div className="space-y-1">
-                        {renderFormattedText(msg.content)}
-                      </div>
-                      <div className="mt-2 pt-2 border-t border-border/40 flex items-center justify-between text-[11px] text-muted-foreground">
+                      <div className="space-y-1">{renderFormattedText(msg.content)}</div>
+                      <div className="mt-2 pt-2 border-t border-border/40 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                         <span className="text-[10px] opacity-70">
-                          {new Date(msg.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                          {new Date(msg.timestamp).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
                         </span>
-                        <button
-                          onClick={() => handleCopy(msg.content, msg.id)}
-                          className="flex items-center gap-1 hover:text-foreground transition-colors font-medium text-xs px-2 py-0.5 rounded bg-muted/60 hover:bg-muted"
-                          title="Copiar texto gerado"
-                        >
-                          {copiedId === msg.id ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              <span className="text-emerald-600 font-semibold">Copiado</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Copiar</span>
-                            </>
+                        <div className="flex items-center gap-1.5">
+                          {msg.isError && msg.retryQuery && (
+                            <button
+                              type="button"
+                              onClick={() => handleSendMessage(msg.retryQuery)}
+                              className="flex items-center gap-1 text-primary hover:underline font-semibold text-xs px-2 py-0.5 rounded bg-primary/10"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Tentar novamente</span>
+                            </button>
                           )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(msg.content, msg.id)}
+                            className="flex items-center gap-1 hover:text-foreground transition-colors font-medium text-xs px-2 py-0.5 rounded bg-muted/60 hover:bg-muted"
+                            title="Copiar texto gerado"
+                          >
+                            {copiedId === msg.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span className="text-emerald-600 font-semibold">Copiado</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -656,7 +574,7 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
                 </div>
                 <div className="bg-card border border-border/70 rounded-2xl rounded-tl-none px-4 py-3 shadow-xs flex items-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
-                  <span className="text-xs text-muted-foreground font-medium">A analisar com atenção...</span>
+                  <span className="text-xs text-muted-foreground font-medium">A pensar e a preparar resposta...</span>
                 </div>
               </div>
             )}
@@ -668,12 +586,13 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
           {messages.length <= 2 && !isLoading && (
             <div className="px-3 py-2 bg-muted/30 border-t border-border/40 shrink-0">
               <div className="text-[11px] font-medium text-muted-foreground mb-1.5 flex items-center gap-1">
-                <HelpCircle className="w-3 h-3" /> Sugestões diretas:
+                <HelpCircle className="w-3 h-3" /> Sugestões rápidas (ou pergunte qualquer tema livremente):
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {quickPrompts.map((item, i) => (
                   <button
                     key={i}
+                    type="button"
                     onClick={() => handleSendMessage(item.query)}
                     className="flex items-center gap-1.5 text-left text-[11px] bg-card hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-400 border border-border/60 hover:border-emerald-300 rounded-lg p-2 transition-all shadow-xs"
                   >
@@ -699,9 +618,9 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
                 value={inputPrompt}
                 onChange={(e) => setInputPrompt(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Pergunte onde fica um item ou peça uma minuta..."
+                placeholder="Pergunte qualquer coisa, peça textos, estratégias ou ajuda no sistema..."
                 rows={1}
-                className="flex-1 resize-none bg-muted/50 border border-input rounded-xl px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 max-h-24 min-h-[40px]"
+                className="flex-1 resize-none bg-muted/50 border border-input rounded-xl px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 max-h-28 min-h-[40px]"
               />
               <button
                 type="submit"
@@ -713,7 +632,7 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
               </button>
             </form>
             <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground px-1">
-              <span>Enter para enviar</span>
+              <span>Enter para enviar · Shift+Enter para nova linha</span>
               <span className="flex items-center gap-1 text-emerald-600 font-medium">
                 <ShieldCheck className="w-3 h-3" /> Dados isolados e seguros
               </span>

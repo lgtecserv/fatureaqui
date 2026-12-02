@@ -2,6 +2,7 @@ import { MT } from "@/lib/format";
 import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
 import { Phone, MapPin, Mail } from "lucide-react";
+import { DocumentStatusWatermark } from "./document-status-watermark";
 import type { TemplateProps } from "./types";
 
 export function TemplateModern({
@@ -29,6 +30,7 @@ export function TemplateModern({
       className="w-[794px] min-h-[1123px] bg-white relative overflow-hidden text-[12px] text-gray-700 shadow-2xl border border-gray-100 flex flex-col justify-between" 
       style={{ fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}
     >
+      <DocumentStatusWatermark status={documentData.status} />
       <div className="p-12 flex-1 flex flex-col">
         {/* --- HEADER --- */}
         <div className="flex justify-between items-start mb-10">
@@ -264,6 +266,11 @@ export function TemplateModern({
           {/* Terms & Signature Section */}
           <div className="flex justify-between items-end mt-10 pt-6 border-t border-gray-100">
             <div className="max-w-sm space-y-1">
+              {documentData.reason && (
+                <p className="text-[11px] text-gray-700 mb-1">
+                  <strong>Motivo:</strong> {documentData.reason}
+                </p>
+              )}
               <span className="font-bold text-xs uppercase tracking-wider text-gray-900 block">{tr.labels.termsAndConditions}</span>
               <p className="text-[11px] text-gray-500 leading-relaxed">
                 {documentData.observations || tr.labels.defaultTerms}

@@ -2,6 +2,7 @@ import { MT } from "@/lib/format";
 import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
 import { Phone, MapPin, Mail, Globe } from "lucide-react";
+import { DocumentStatusWatermark } from "./document-status-watermark";
 import type { TemplateProps } from "./types";
 
 export function TemplateGeometric({
@@ -30,6 +31,7 @@ export function TemplateGeometric({
       className="w-[794px] min-h-[1123px] bg-white relative overflow-hidden text-[12px] text-gray-800 shadow-2xl border border-gray-100 flex flex-col justify-between" 
       style={{ fontFamily: "Arial, sans-serif" }}
     >
+      <DocumentStatusWatermark status={documentData.status} />
       {/* --- TOP-RIGHT ANGULAR DIAGONAL BANNER --- */}
       <div className="absolute top-0 right-0 w-[420px] h-28 pointer-events-none z-0">
         <svg viewBox="0 0 420 120" className="w-full h-full" preserveAspectRatio="none">
@@ -203,6 +205,11 @@ export function TemplateGeometric({
             )}
 
             <div>
+              {documentData.reason && (
+                <p className="text-[11px] text-gray-700 mb-1">
+                  <strong>Motivo:</strong> {documentData.reason}
+                </p>
+              )}
               <h4 className="font-bold text-gray-900 text-xs mb-0.5">{tr.labels.termsAndConditions}</h4>
               <p className="text-[11px] text-gray-500 leading-relaxed max-w-sm">
                 {documentData.observations || tr.labels.defaultTerms}

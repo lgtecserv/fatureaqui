@@ -1,29 +1,70 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Topbar } from "@/components/topbar";
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
-import { Plus, Trash2, Save, Loader2, UserPlus } from "lucide-react";
+import {
+  Plus,
+  Trash2,
+  Save,
+  Loader2,
+  UserPlus,
+  FileEdit,
+  Download,
+  Copy,
+  Receipt,
+  AlertTriangle,
+  FileText,
+  Sparkles,
+} from "lucide-react";
 import { MT } from "@/lib/format";
-import type { DocumentType, DocumentItemFormState, InvoiceTemplateId } from "@/types";
+import { EmailPromptModal } from "@/components/email-prompt-modal";
+import { sendDocumentByEmail } from "@/lib/document-email";
+import type {
+  Document,
+  DocumentItem,
+  DocumentType,
+  DocumentStatus,
+  DocumentItemFormState,
+  InvoiceTemplateId,
+} from "@/types";
 import { ClientModal } from "@/components/client-modal";
 import { ProductModal } from "@/components/product-modal";
 import { DocumentPreview } from "@/components/document-preview";
 import { InvoiceTemplateSelector } from "@/components/invoice-template-selector";
 import { InvoiceLanguageSelector } from "@/components/invoice-language-selector";
 import type { InvoiceLanguage } from "@/lib/invoice-translations";
-import { SuccessModal } from "@/components/success-modal";
+import { SuccessModal, type SuccessModalMode } from "@/components/success-modal";
+import {
+  DocumentReferenceCombobox,
+  type ReferenceBalanceSummary,
+} from "@/components/document-reference-combobox";
+import { parseIsoDateParts, toLocalIsoDate } from "@/lib/utils/financialMetrics";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { exportElementToPdf, printInvoiceElement } from "@/lib/pdf-export";
+import { exportDocumentDataToVectorPdf } from "@/lib/invoice-vector-pdf";
 import { useProPlan } from "@/hooks/use-pro-plan";
 
+const VALID_DOC_TYPES: DocumentType[] = ["FT", "VD", "RC", "NC", "ND", "CT", "GR"];
+
 export const Route = createFileRoute("/painel/facturacao/nova")({
-  validateSearch: (search: Record<string, unknown>): { editId?: string } => {
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    editId?: string;
+    type?: DocumentType;
+    refId?: string;
+    copyId?: string;
+  } => {
+    const rawType = typeof search.type === "string" ? search.type.toUpperCase() : undefined;
     return {
-      editId: search.editId as string | undefined,
+      editId: typeof search.editId === "string" ? search.editId : undefined,
+      type: VALID_DOC_TYPES.includes(rawType as DocumentType) ? (rawType as DocumentType) : undefined,
+      refId: typeof search.refId === "string" ? search.refId : undefined,
+      copyId: typeof search.copyId === "string" ? search.copyId : undefined,
     };
   },
   component: NovaFacturaPage,
@@ -39,27 +80,48 @@ function NovaFacturaPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  // Modals
+  // Modals & Post-save state
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [activeItemRowId, setActiveItemRowId] = useState<string | null>(null);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [lastGeneratedNumber, setLastGeneratedNumber] = useState("");
+  const [lastSavedDocId, setLastSavedDocId] = useState<string | null>(null);
+  const [lastSaveMode, setLastSaveMode] = useState<SuccessModalMode>("issued");
+  const [lastSavedStatus, setLastSavedStatus] = useState<DocumentStatus | undefined>(undefined);
+  const [isExportingNow, setIsExportingNow] = useState(false);
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [isEmailPromptOpen, setIsEmailPromptOpen] = useState(false);
 
   // Template & Language State
   const [selectedTemplate, setSelectedTemplate] = useState<InvoiceTemplateId>("classic");
   const [documentLanguage, setDocumentLanguage] = useState<InvoiceLanguage>("pt");
 
   // Core Document State
-  const [docType, setDocType] = useState<DocumentType>("FT");
+  const [docType, setDocType] = useState<DocumentType>(search?.type || "FT");
   const [clientId, setClientId] = useState<string>("");
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(toLocalIsoDate());
   const [observations, setObservations] = useState("");
   
-  // Reference Fields (RC, NC, ND)
+  // Reference Fields (RC, NC, ND, or optional source import)
   const [referenceInvoice, setReferenceInvoice] = useState("");
   const [referenceDate, setReferenceDate] = useState("");
   const [reason, setReason] = useState("");
+  const [importedDocNumber, setImportedDocNumber] = useState("");
+  const [selectedInvoiceBalance, setSelectedInvoiceBalance] = useState<ReferenceBalanceSummary | null>(null);
+  const [selectedRefOriginalTotal, setSelectedRefOriginalTotal] = useState<number | null>(null);
+  const [isApplyingReference, setIsApplyingReference] = useState(false);
+
+  // Guard refs so background refetches don't overwrite user edits
+  const populatedEditRef = useRef<string | null>(null);
+  const populatedSourceRef = useRef<string | null>(null);
+
+  // Sync docType from URL param when navigating between rectification/receipt actions
+  useEffect(() => {
+    if (!editId && search?.type) {
+      setDocType(search.type);
+    }
+  }, [editId, search?.type]);
 
   // Transport Fields (GR)
   const [origin, setOrigin] = useState("");
@@ -113,27 +175,11 @@ function NovaFacturaPage() {
   }, [company?.invoice_template]);
 
   // Fetch clients
-  const { data: clients = [] } = useQuery({
+  const { data: clients = [], isFetched: clientsFetched } = useQuery({
     queryKey: ["clients", company?.id],
     queryFn: async () => {
       if (!company) return [];
       const { data } = await supabase.from("clients").select("*").eq("company_id", company.id).order("name");
-      return data || [];
-    },
-    enabled: !!company,
-  });
-
-  // Fetch previous invoices for reference (FT, VD)
-  const { data: pastInvoices = [] } = useQuery({
-    queryKey: ["pastInvoices", company?.id],
-    queryFn: async () => {
-      if (!company) return [];
-      const { data } = await supabase
-        .from("documents")
-        .select("*")
-        .eq("company_id", company.id)
-        .in("type", ["FT", "VD"])
-        .order("created_at", { ascending: false });
       return data || [];
     },
     enabled: !!company,
@@ -182,73 +228,253 @@ function NovaFacturaPage() {
         .order("order_index", { ascending: true });
       if (itemsErr) throw itemsErr;
 
-      return { doc, items: docItems || [] };
+      return { doc: doc as Document, items: docItems || [] };
     },
     enabled: !!editId,
   });
 
-  // Populate form with existing document data
-  useEffect(() => {
-    if (editingDoc?.doc) {
-      const d = editingDoc.doc;
-      setDocType(d.type as DocumentType);
-      setDate(d.date || new Date().toISOString().split("T")[0]);
-      setObservations(d.observations || "");
-      setReferenceInvoice(d.reference_invoice || "");
-      setReferenceDate(d.reference_date || "");
-      setReason(d.reason || "");
-      setOrigin(d.origin || "");
-      setDestination(d.destination || "");
-      setDriver(d.driver || "");
-      setVehiclePlate(d.vehicle_plate || "");
-      setHasIva(d.has_iva ?? true);
-      setIvaRate(d.iva_rate ?? 16);
-      setHasIspc(d.has_ispc ?? false);
-      setIspcRate(d.ispc_rate ?? 3);
-      setNextDocNumber(d.number);
+  // Fetch source document when opened via ?refId=... or ?copyId=...
+  const sourceDocId = !editId ? (search?.refId || search?.copyId) : undefined;
+  const { data: sourceDocData } = useQuery({
+    queryKey: ["source_document", sourceDocId],
+    queryFn: async () => {
+      if (!sourceDocId) return null;
+      const { data: doc, error: docErr } = await supabase
+        .from("documents")
+        .select("*")
+        .eq("id", sourceDocId)
+        .single();
+      if (docErr) throw docErr;
 
-      const matched = clients.find((c) => c.name === d.client_name);
+      const { data: docItems, error: itemsErr } = await supabase
+        .from("document_items")
+        .select("*")
+        .eq("document_id", sourceDocId)
+        .order("order_index", { ascending: true });
+      if (itemsErr) throw itemsErr;
+
+      let balance: ReferenceBalanceSummary | null = null;
+      if (doc.type === "FT") {
+        const { data: linkedDocs } = await supabase
+          .from("documents")
+          .select("type, total, status")
+          .eq("company_id", doc.company_id)
+          .eq("reference_invoice", doc.number)
+          .in("type", ["RC", "NC", "ND"])
+          .not("status", "in", "(rascunho,cancelado)");
+
+        let paidAmount = 0;
+        let creditNotesTotal = 0;
+        let debitNotesTotal = 0;
+        for (const ld of linkedDocs || []) {
+          const val = Number(ld.total) || 0;
+          if (ld.type === "RC") paidAmount += val;
+          else if (ld.type === "NC") creditNotesTotal += val;
+          else if (ld.type === "ND") debitNotesTotal += val;
+        }
+        const netTotal = Math.max(0, (Number(doc.total) || 0) + debitNotesTotal - creditNotesTotal);
+        const remainingAmount = Math.max(0, netTotal - paidAmount);
+        let effectiveStatus: DocumentStatus = "emitido";
+        if (remainingAmount <= 0.01 && (paidAmount > 0 || creditNotesTotal >= (Number(doc.total) || 0))) {
+          effectiveStatus = "pago";
+        } else if (paidAmount > 0.01) {
+          effectiveStatus = "parcial";
+        }
+        balance = {
+          netTotal,
+          paidAmount,
+          remainingAmount: effectiveStatus === "pago" ? 0 : remainingAmount,
+          creditNotesTotal,
+          debitNotesTotal,
+          effectiveStatus,
+        };
+      }
+
+      return { doc: doc as Document, items: docItems || [], balance };
+    },
+    enabled: !!sourceDocId,
+  });
+
+  const matchAndPopulateClient = useCallback(
+    (sourceDoc: Pick<Document, "client_name" | "client_nuit" | "client_email" | "client_phone" | "client_address">) => {
+      const targetName = (sourceDoc.client_name || "").trim().toLowerCase();
+      const targetNuit = (sourceDoc.client_nuit || "").trim();
+      const matched = clients.find(
+        (c) =>
+          (targetNuit && c.nuit && c.nuit.trim() === targetNuit) ||
+          (targetName && c.name && c.name.trim().toLowerCase() === targetName),
+      );
+
       if (matched) {
         setClientId(matched.id);
       } else {
         setClientId("ocasional");
         setOcasionalClient({
-          name: d.client_name || "",
-          nuit: d.client_nuit || "",
-          email: d.client_email || "",
-          phone: d.client_phone || "",
-          address: d.client_address || "",
+          name: sourceDoc.client_name || "",
+          nuit: sourceDoc.client_nuit || "",
+          email: sourceDoc.client_email || "",
+          phone: sourceDoc.client_phone || "",
+          address: sourceDoc.client_address || "",
         });
       }
+    },
+    [clients],
+  );
 
-      if (editingDoc.items && editingDoc.items.length > 0) {
+  const applySourceDocument = useCallback(
+    (
+      sourceDoc: Document,
+      sourceItems: Array<Partial<DocumentItem> & { variant_id?: string | null }>,
+      options: {
+        asReference: boolean;
+        targetType: DocumentType;
+        balance?: ReferenceBalanceSummary | null;
+      },
+    ) => {
+      const { asReference, targetType, balance } = options;
+
+      matchAndPopulateClient(sourceDoc);
+
+      if (asReference) {
+        setReferenceInvoice(sourceDoc.number);
+        setReferenceDate(sourceDoc.date || "");
+        setImportedDocNumber("");
+        setSelectedInvoiceBalance(balance || null);
+        setSelectedRefOriginalTotal(Number(sourceDoc.total) || 0);
+      } else {
+        setReferenceInvoice("");
+        setReferenceDate("");
+        setImportedDocNumber(sourceDoc.number);
+        setSelectedInvoiceBalance(null);
+        setSelectedRefOriginalTotal(null);
+      }
+
+      if (targetType === "GR") {
+        setOrigin(sourceDoc.origin || "");
+        setDestination(sourceDoc.destination || sourceDoc.client_address || "");
+        setDriver(sourceDoc.driver || "");
+        setVehiclePlate(sourceDoc.vehicle_plate || "");
+      }
+
+      if (sourceItems && sourceItems.length > 0) {
         setItems(
-          editingDoc.items.map((it: any) => ({
-            id: it.id || Math.random().toString(36).substring(7),
-            type: it.type || "servico",
-            variant_id: "custom",
-            description: it.description,
-            unit: it.unit || "un",
-            quantity: it.quantity?.toString() || "1",
-            unit_price: it.unit_price?.toString() || "0",
-            discount_type: it.discount_type || "percentagem",
-            discount_value: it.discount_value?.toString() || "0",
-          }))
+          sourceItems.map((item) => ({
+            id: Math.random().toString(36).substring(7),
+            type: item.type || "servico",
+            variant_id: item.variant_id || "custom",
+            description: item.description || "",
+            unit: item.unit || "un",
+            quantity: item.quantity?.toString() || "1",
+            unit_price: item.unit_price?.toString() || "0",
+            discount_type: item.discount_type || "percentagem",
+            discount_value: item.discount_value?.toString() || "0",
+          })),
         );
       }
+
+      setHasIva(sourceDoc.has_iva ?? true);
+      setIvaRate(sourceDoc.iva_rate ?? 16);
+
+      if (targetType === "VD" || targetType === "CT") {
+        setHasIspc(sourceDoc.has_ispc ?? false);
+        setIspcRate(sourceDoc.ispc_rate ?? 3);
+      } else {
+        setHasIspc(false);
+      }
+
+      if (targetType === "RC") {
+        setObservations(`Pagamento referente ao documento ${sourceDoc.number}`);
+      } else if (!asReference && sourceDoc.type === "CT" && (targetType === "FT" || targetType === "VD")) {
+        setObservations(
+          sourceDoc.observations
+            ? `${sourceDoc.observations}\nReferente à Cotação ${sourceDoc.number}`
+            : `Referente à Cotação ${sourceDoc.number}`,
+        );
+      } else {
+        setObservations(sourceDoc.observations || "");
+      }
+    },
+    [matchAndPopulateClient],
+  );
+
+  // Populate form with existing document data (Edit Mode)
+  useEffect(() => {
+    if (!editId || !editingDoc?.doc) return;
+    if (company && !clientsFetched) return;
+    if (populatedEditRef.current === editId) return;
+    populatedEditRef.current = editId;
+
+    const d = editingDoc.doc;
+    setDocType(d.type as DocumentType);
+    setDate(d.date || toLocalIsoDate());
+    setObservations(d.observations || "");
+    setReferenceInvoice(d.reference_invoice || "");
+    setReferenceDate(d.reference_date || "");
+    setReason(d.reason || "");
+    setOrigin(d.origin || "");
+    setDestination(d.destination || "");
+    setDriver(d.driver || "");
+    setVehiclePlate(d.vehicle_plate || "");
+    setHasIva(d.has_iva ?? true);
+    setIvaRate(d.iva_rate ?? 16);
+    setHasIspc(d.has_ispc ?? false);
+    setIspcRate(d.ispc_rate ?? 3);
+    setNextDocNumber(d.number);
+    setLastSavedStatus(d.status);
+
+    matchAndPopulateClient(d);
+
+    if (editingDoc.items && editingDoc.items.length > 0) {
+      setItems(
+        editingDoc.items.map((it: Partial<DocumentItem> & { variant_id?: string | null }) => ({
+          id: it.id || Math.random().toString(36).substring(7),
+          type: it.type || "servico",
+          variant_id: it.variant_id || "custom",
+          description: it.description || "",
+          unit: it.unit || "un",
+          quantity: it.quantity?.toString() || "1",
+          unit_price: it.unit_price?.toString() || "0",
+          discount_type: it.discount_type || "percentagem",
+          discount_value: it.discount_value?.toString() || "0",
+        })),
+      );
     }
-  }, [editingDoc, clients]);
+  }, [editId, editingDoc, company, clientsFetched, matchAndPopulateClient]);
+
+  // Populate form from URL ?refId=... or ?copyId=...
+  useEffect(() => {
+    if (editId || !sourceDocId || !sourceDocData?.doc) return;
+    if (company && !clientsFetched) return;
+    const key = `${sourceDocId}:${search?.type || ""}`;
+    if (populatedSourceRef.current === key) return;
+    populatedSourceRef.current = key;
+
+    const targetType = search?.type || (sourceDocData.doc.type as DocumentType);
+    const asReference = Boolean(search?.refId) && ["RC", "NC", "ND", "GR"].includes(targetType);
+    setDocType(targetType);
+    applySourceDocument(sourceDocData.doc, sourceDocData.items, {
+      asReference,
+      targetType,
+      balance: sourceDocData.balance,
+    });
+  }, [editId, sourceDocId, sourceDocData, search?.type, search?.refId, company, clientsFetched, applySourceDocument]);
 
   const [nextDocNumber, setNextDocNumber] = useState<string>("");
   const [previewScale, setPreviewScale] = useState<number>(1);
   const previewContainerRef = useRef<HTMLDivElement>(null);
 
-  // Fetch next sequence live
+  // Fetch next sequence live (also handles draft changing type or year)
   useEffect(() => {
     async function fetchNextSequence() {
-      if (!company?.id || isEditing) return;
-      const dateObj = new Date(date);
-      const year = dateObj.getFullYear();
+      if (!company?.id) return;
+      const year = parseIsoDateParts(date)?.year || new Date().getFullYear();
+
+      if (isEditing && editingDoc?.doc) {
+        if (editingDoc.doc.type === docType && editingDoc.doc.year === year) {
+          setNextDocNumber(editingDoc.doc.number);
+          return;
+        }
+      }
 
       const { data: lastDoc } = await supabase
         .from("documents")
@@ -263,15 +489,15 @@ function NovaFacturaPage() {
       const sequence = lastDoc?.sequence ? lastDoc.sequence + 1 : 1;
       setNextDocNumber(`${docType} ${year}/${sequence}`);
     }
-    
+
     fetchNextSequence();
-  }, [docType, date, company?.id, isEditing]);
+  }, [docType, date, company?.id, isEditing, editingDoc]);
 
   // Auto-scale Preview
   useEffect(() => {
     if (!previewContainerRef.current) return;
     const resizeObserver = new ResizeObserver((entries) => {
-      for (let entry of entries) {
+      for (const entry of entries) {
         const { width } = entry.contentRect;
         const scaleX = (width - 48) / 794;
         setPreviewScale(Math.min(scaleX, 1));
@@ -281,61 +507,73 @@ function NovaFacturaPage() {
     return () => resizeObserver.disconnect();
   }, []);
 
-  const selectedClient = clients.find(c => c.id === clientId);
+  const selectedClient = clients.find((c) => c.id === clientId);
 
-  const handleReferenceSelect = async (invoiceNumber: string) => {
-    setReferenceInvoice(invoiceNumber);
-    if (!invoiceNumber) {
-      setReferenceDate("");
+  const handleReferenceSelect = async (
+    selectedDoc: Document | null,
+    balance?: ReferenceBalanceSummary,
+    options?: { asReference?: boolean },
+  ) => {
+    const asReference = options?.asReference ?? ["RC", "NC", "ND"].includes(docType);
+
+    if (!selectedDoc) {
+      if (asReference) {
+        setReferenceInvoice("");
+        setReferenceDate("");
+        setSelectedInvoiceBalance(null);
+        setSelectedRefOriginalTotal(null);
+      } else {
+        setImportedDocNumber("");
+      }
       return;
     }
-    
-    const selectedInv = pastInvoices.find(inv => inv.number === invoiceNumber);
-    if (selectedInv) {
-      setReferenceDate(selectedInv.date);
-      
-      // Bloquear e preencher o cliente
-      const matchedClient = clients.find(c => c.name === selectedInv.client_name);
-      if (matchedClient) {
-        setClientId(matchedClient.id);
-      } else {
-        setClientId("ocasional");
-        setOcasionalClient({
-          name: selectedInv.client_name,
-          nuit: selectedInv.client_nuit || "",
-          email: selectedInv.client_email || "",
-          phone: selectedInv.client_phone || "",
-          address: selectedInv.client_address || ""
-        });
-      }
 
-      // Preencher artigos para Notas de Crédito / Débito
-      if (docType === "NC" || docType === "ND") {
-        const { data: pastItems } = await supabase
-          .from("document_items")
-          .select("*")
-          .eq("document_id", selectedInv.id)
-          .order("order_index");
-          
-        if (pastItems && pastItems.length > 0) {
-          setItems(pastItems.map(item => ({
-            id: Math.random().toString(36).substring(7),
-            type: item.type,
-            description: item.description,
-            unit: item.unit || "un",
-            quantity: item.quantity.toString(),
-            unit_price: item.unit_price.toString(),
-            discount_type: item.discount_type,
-            discount_value: item.discount_value.toString(),
-          })));
-        }
-        
-        setHasIva(selectedInv.has_iva ?? true);
-        setHasIspc(selectedInv.has_ispc ?? false);
-        setIvaRate(selectedInv.iva_rate ?? 16);
-        setIspcRate(selectedInv.ispc_rate ?? 3);
-      }
+    setIsApplyingReference(true);
+    try {
+      const { data: pastItems, error } = await supabase
+        .from("document_items")
+        .select("*")
+        .eq("document_id", selectedDoc.id)
+        .order("order_index", { ascending: true });
+
+      if (error) throw error;
+
+      applySourceDocument(selectedDoc, pastItems || [], {
+        asReference,
+        targetType: docType,
+        balance: balance || null,
+      });
+
+      toast.success(`Dados de ${selectedDoc.number} carregados automaticamente.`);
+    } catch (err) {
+      console.error(err);
+      const message = err instanceof Error ? err.message : "Erro ao carregar itens do documento selecionado.";
+      toast.error(message);
+    } finally {
+      setIsApplyingReference(false);
     }
+  };
+
+  const fillRemainingBalanceLine = () => {
+    if (!selectedInvoiceBalance || selectedInvoiceBalance.remainingAmount <= 0) return;
+    const remaining = selectedInvoiceBalance.remainingAmount;
+    const taxMultiplier =
+      1 + (hasIva ? ivaRate / 100 : 0) + (hasIspc ? ispcRate / 100 : 0);
+    const netUnitPrice = remaining / taxMultiplier;
+
+    setItems([
+      {
+        id: Math.random().toString(36).substring(7),
+        type: "servico",
+        variant_id: "custom",
+        description: `Pagamento remanescente referente à fatura ${referenceInvoice}`,
+        unit: "un",
+        quantity: "1",
+        unit_price: netUnitPrice.toFixed(2),
+        discount_type: "percentagem",
+        discount_value: "0",
+      },
+    ]);
   };
 
   // Reset ISPC if docType changes and is not VD or CT
@@ -401,8 +639,15 @@ function NovaFacturaPage() {
     return { subtotal, totalDiscount, taxableBase, totalIva, totalIspc, total };
   }, [items, hasIva, ivaRate, hasIspc, ispcRate]);
 
+  const isLockedEmittedDoc = Boolean(
+    isEditing && editingDoc?.doc && editingDoc.doc.status !== "rascunho",
+  );
+  const previewStatus: DocumentStatus | undefined =
+    lastSavedStatus || (isEditing ? editingDoc?.doc?.status : undefined);
+
   const documentData = {
     type: docType,
+    status: previewStatus,
     date,
     reference_invoice: referenceInvoice,
     reference_date: referenceDate,
@@ -415,10 +660,147 @@ function NovaFacturaPage() {
     number: nextDocNumber || "A carregar...",
   };
 
+  const handleExportCurrentPdf = async (fileTitle?: string) => {
+    setIsExportingNow(true);
+    const toastId = toast.loading("A preparar PDF...");
+    try {
+      const targetName = (fileTitle || lastGeneratedNumber || documentData.number || "documento").replace(
+        /\//g,
+        "-",
+      );
+      const activeClient = clientId === "ocasional" ? ocasionalClient : selectedClient;
+      const vectorOk = await exportDocumentDataToVectorPdf({
+        language: documentLanguage,
+        template: selectedTemplate,
+        company: company || null,
+        client: activeClient || null,
+        documentData: {
+          ...documentData,
+          number: lastGeneratedNumber || documentData.number,
+        },
+        items,
+        calculations,
+        hasIva,
+        ivaRate,
+        hasIspc,
+        ispcRate,
+        filename: `${targetName}.pdf`,
+      });
+
+      if (!vectorOk) {
+        const exportElement =
+          document.getElementById("pdf-export-content") || document.getElementById("pdf-content");
+        if (!exportElement) {
+          throw new Error("Erro ao localizar elemento do documento.");
+        }
+        await exportElementToPdf(exportElement as HTMLElement, `${targetName}.pdf`);
+      }
+
+      toast.dismiss(toastId);
+      toast.success("Download do PDF concluído com sucesso!");
+    } catch (error) {
+      console.error("Erro ao gerar PDF:", error);
+      toast.dismiss(toastId);
+      const message = error instanceof Error ? error.message : "Erro ao gerar PDF.";
+      toast.error(message);
+    } finally {
+      setIsExportingNow(false);
+    }
+  };
+
+  const getCurrentRecipientInfo = () => {
+    const activeClient = clientId === "ocasional" ? ocasionalClient : selectedClient;
+    return {
+      email: (activeClient?.email || "").trim(),
+      name: activeClient?.name || "Prezado(a) Cliente",
+    };
+  };
+
+  const executeEmailSend = async (targetEmail: string, customMessage?: string) => {
+    const exportElement =
+      document.getElementById("pdf-export-content") || document.getElementById("pdf-content");
+
+    setIsSendingEmail(true);
+    const toastId = toast.loading(`A enviar PDF para ${targetEmail}...`);
+    try {
+      const docNum = lastGeneratedNumber || documentData.number || "documento";
+      const fileName = docNum.replace(/\//g, "-");
+      const docTypeLabels: Record<string, string> = {
+        FT: "Factura",
+        VD: "Venda a Dinheiro",
+        RC: "Recibo",
+        NC: "Nota de Crédito",
+        ND: "Nota de Débito",
+        CT: "Cotação",
+        GR: "Guia de Remessa",
+      };
+      const recipient = getCurrentRecipientInfo();
+      const activeClient = clientId === "ocasional" ? ocasionalClient : selectedClient;
+
+      const result = await sendDocumentByEmail({
+        element: exportElement as HTMLElement | null,
+        vectorInvoiceOptions: {
+          language: documentLanguage,
+          template: selectedTemplate,
+          company: company || null,
+          client: activeClient || null,
+          documentData: {
+            ...documentData,
+            number: docNum,
+          },
+          items,
+          calculations,
+          hasIva,
+          ivaRate,
+          hasIspc,
+          ispcRate,
+          filename: `${fileName}.pdf`,
+        },
+        toEmail: targetEmail,
+        toName: recipient.name,
+        documentNumber: docNum,
+        documentType: docTypeLabels[docType] || docType,
+        message: customMessage,
+        companyName: company?.name || undefined,
+        companyEmail: company?.email || undefined,
+        companyPhone: company?.phone || undefined,
+        companyLogoUrl: company?.logo_url || undefined,
+        totalAmount: MT(calculations.total),
+        filename: `${fileName}.pdf`,
+      });
+
+      toast.dismiss(toastId);
+      if (!result.success) {
+        toast.error(result.error || "Erro ao enviar email.");
+        return;
+      }
+
+      toast.success(`Documento enviado por email para ${result.sentTo || targetEmail}!`);
+      setIsEmailPromptOpen(false);
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
+
+  const handleSendEmailClick = () => {
+    const recipient = getCurrentRecipientInfo();
+    if (recipient.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.email)) {
+      void executeEmailSend(recipient.email);
+    } else {
+      setIsEmailPromptOpen(true);
+    }
+  };
+
   const saveDocument = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (targetStatus: "rascunho" | "emitido") => {
       if (!company) throw new Error("Empresa não encontrada");
-      
+
+      if (isEditing && editingDoc?.doc && editingDoc.doc.status !== "rascunho") {
+        throw new Error(
+          "Conformidade: Documentos emitidos ou cancelados são finais. Emita uma Nota de Crédito, Nota de Débito ou Duplicado.",
+        );
+      }
+
       let finalClient;
       if (clientId === "ocasional") {
         if (!ocasionalClient.name) throw new Error("O Nome do cliente é obrigatório");
@@ -429,44 +811,76 @@ function NovaFacturaPage() {
         finalClient = selectedClient;
       }
 
-      if (items.some(i => !i.description)) {
+      if (items.some((i) => !i.description)) {
         throw new Error("Preencha a descrição de todos os itens");
       }
 
-      // Check Billing Limits
-      const { data: settings } = await supabase.from("system_settings").select("*").limit(1).maybeSingle();
-      const { data: subscription } = await supabase.from("subscriptions").select("*").eq("user_id", user?.id).maybeSingle();
-      const hasActivePro = subscription && 
-                           (subscription.status === "ativo" || subscription.status === "active") && 
-                           subscription.valid_until && 
-                           new Date(subscription.valid_until) > new Date();
-      
-      if (!hasActivePro) {
-        const docLimit = settings?.free_plan_docs_limit || 5;
-        
-        const date = new Date();
-        const startOfMonth = new Date(date.getFullYear(), date.getMonth(), 1).toISOString().split('T')[0];
-        const endOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).toISOString().split('T')[0];
+      // Check Billing Limits only when creating a new document
+      if (!isEditing) {
+        const { data: settings } = await supabase.from("system_settings").select("*").limit(1).maybeSingle();
+        const { data: subscription } = await supabase
+          .from("subscriptions")
+          .select("*")
+          .eq("user_id", user?.id)
+          .maybeSingle();
+        const hasActivePro =
+          subscription &&
+          (subscription.status === "ativo" || subscription.status === "active") &&
+          subscription.valid_until &&
+          new Date(subscription.valid_until) > new Date();
 
-        const { count } = await supabase
-          .from("documents")
-          .select("*", { count: 'exact', head: true })
-          .eq("company_id", company.id)
-          .gte("date", startOfMonth)
-          .lte("date", endOfMonth);
-        
-        if (docLimit > 0 && (count || 0) >= docLimit) {
-          throw new Error(`Limite de ${docLimit} documentos gratuitos atingido. Faça Upgrade!`);
+        if (!hasActivePro) {
+          const docLimit = settings?.free_plan_docs_limit || 5;
+
+          const now = new Date();
+          const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split("T")[0];
+          const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split("T")[0];
+
+          const { count } = await supabase
+            .from("documents")
+            .select("*", { count: "exact", head: true })
+            .eq("company_id", company.id)
+            .gte("date", startOfMonth)
+            .lte("date", endOfMonth);
+
+          if (docLimit > 0 && (count || 0) >= docLimit) {
+            throw new Error(`Limite de ${docLimit} documentos gratuitos atingido. Faça Upgrade!`);
+          }
         }
       }
 
-      let doc;
-      if (isEditing && editId) {
+      const year = parseIsoDateParts(date)?.year || new Date().getFullYear();
+
+      let doc: Document;
+      if (isEditing && editId && editingDoc?.doc) {
+        let sequence = editingDoc.doc.sequence;
+        let number = editingDoc.doc.number;
+
+        if (editingDoc.doc.type !== docType || editingDoc.doc.year !== year) {
+          const { data: lastDoc } = await supabase
+            .from("documents")
+            .select("sequence")
+            .eq("company_id", company.id)
+            .eq("type", docType)
+            .eq("year", year)
+            .order("sequence", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          sequence = lastDoc?.sequence ? lastDoc.sequence + 1 : 1;
+          number = `${docType} ${year}/${sequence}`;
+        }
+
         const { data: updatedDoc, error: updateError } = await supabase
           .from("documents")
           .update({
+            type: docType,
+            number,
+            sequence,
+            year,
+            status: targetStatus,
             date,
-            time: new Date().toTimeString().split(' ')[0],
+            time: new Date().toTimeString().split(" ")[0],
             client_name: finalClient.name,
             client_company: finalClient.company_name || null,
             client_nuit: finalClient.nuit,
@@ -490,21 +904,19 @@ function NovaFacturaPage() {
             has_ispc: hasIspc,
             iva_rate: hasIva ? ivaRate : 0,
             ispc_rate: hasIspc ? ispcRate : 0,
+            updated_at: new Date().toISOString(),
           })
           .eq("id", editId)
           .select()
           .single();
 
         if (updateError) throw updateError;
-        doc = updatedDoc;
+        doc = updatedDoc as Document;
 
         // Delete existing items to replace with updated set
-        await supabase.from("document_items").delete().eq("document_id", editId);
+        const { error: delErr } = await supabase.from("document_items").delete().eq("document_id", editId);
+        if (delErr) throw delErr;
       } else {
-        // Generate sequence number (yearly)
-        const dateObj = new Date(date);
-        const year = dateObj.getFullYear();
-
         const { data: lastDoc } = await supabase
           .from("documents")
           .select("sequence")
@@ -518,7 +930,6 @@ function NovaFacturaPage() {
         const sequence = lastDoc?.sequence ? lastDoc.sequence + 1 : 1;
         const number = `${docType} ${year}/${sequence}`;
 
-        // Insert document
         const { data: newDoc, error: docError } = await supabase
           .from("documents")
           .insert({
@@ -528,9 +939,9 @@ function NovaFacturaPage() {
             number,
             sequence,
             year,
-            status: "emitido",
+            status: targetStatus,
             date,
-            time: new Date().toTimeString().split(' ')[0],
+            time: new Date().toTimeString().split(" ")[0],
             client_name: finalClient.name,
             client_company: finalClient.company_name || null,
             client_nuit: finalClient.nuit,
@@ -559,7 +970,7 @@ function NovaFacturaPage() {
           .single();
 
         if (docError) throw docError;
-        doc = newDoc;
+        doc = newDoc as Document;
       }
 
       // Insert items
@@ -573,7 +984,7 @@ function NovaFacturaPage() {
         return {
           document_id: doc.id,
           type: item.type,
-          variant_id: item.variant_id === 'custom' ? null : (item.variant_id || null),
+          variant_id: item.variant_id === "custom" ? null : item.variant_id || null,
           description: item.description,
           unit: item.unit || "un",
           quantity: qty,
@@ -589,26 +1000,41 @@ function NovaFacturaPage() {
       const { error: itemsError } = await supabase.from("document_items").insert(docItems);
       if (itemsError) throw itemsError;
 
-      return doc;
+      return { doc, targetStatus };
     },
-    onSuccess: (data) => {
-      if (isEditing) {
-        toast.success("Documento atualizado com sucesso!");
-        queryClient.invalidateQueries({ queryKey: ["documents"] });
+    onSuccess: ({ doc, targetStatus }) => {
+      setNextDocNumber(doc.number);
+      setLastGeneratedNumber(doc.number);
+      setLastSavedDocId(doc.id);
+      setLastSavedStatus(targetStatus);
+      setLastSaveMode(
+        targetStatus === "emitido" ? "issued" : isEditing ? "draft_updated" : "draft_saved",
+      );
+      setIsSuccessModalOpen(true);
+
+      queryClient.invalidateQueries({ queryKey: ["documents"] });
+      queryClient.invalidateQueries({ queryKey: ["reference_doc_search"] });
+      if (editId) {
+        queryClient.invalidateQueries({ queryKey: ["editing_document", editId] });
         queryClient.invalidateQueries({ queryKey: ["document_detail", editId] });
-        navigate({ to: "/painel/facturacao" });
-      } else {
-        setLastGeneratedNumber(data.number);
-        setIsSuccessModalOpen(true);
-        queryClient.invalidateQueries({ queryKey: ["documents"] });
       }
     },
     onError: (error: Error) => {
       toast.error(error.message || (isEditing ? "Erro ao atualizar documento" : "Erro ao criar documento"));
-    }
+    },
   });
 
-  const handleProductCreated = (variant: any) => {
+  const handleProductCreated = (variant: {
+    id: string;
+    price?: number | null;
+    products?: {
+      type?: string | null;
+      name?: string | null;
+      description?: string | null;
+      unit_of_measure?: string | null;
+      default_quantity?: number | null;
+    } | null;
+  }) => {
     if (!activeItemRowId) return;
     const prod = variant.products;
     setItems(prevItems => prevItems.map(it => {
@@ -630,27 +1056,39 @@ function NovaFacturaPage() {
 
   const resetForm = () => {
     setIsSuccessModalOpen(false);
+    setLastGeneratedNumber("");
+    setLastSavedDocId(null);
+    setLastSavedStatus(undefined);
     setClientId("");
     setOcasionalClient({ name: "", nuit: "", email: "", phone: "", address: "" });
     setItems([{ id: Math.random().toString(36).substring(7), type: "servico", variant_id: "custom", description: "", unit: "un", quantity: "1", unit_price: "0", discount_type: "percentagem", discount_value: "0" }]);
     setReferenceInvoice("");
     setReferenceDate("");
+    setImportedDocNumber("");
+    setSelectedInvoiceBalance(null);
+    setSelectedRefOriginalTotal(null);
     setReason("");
     setOrigin("");
     setDestination("");
     setDriver("");
     setVehiclePlate("");
     setObservations("");
+    populatedEditRef.current = null;
+    populatedSourceRef.current = null;
+    if (editId || search?.refId || search?.copyId) {
+      navigate({ to: "/painel/facturacao/nova", search: {} });
+    }
   };
 
   const isRefDoc = ["RC", "NC", "ND"].includes(docType);
   const isTransportDoc = docType === "GR";
+  const canImportSource = ["FT", "VD", "CT", "GR"].includes(docType) && !isLockedEmittedDoc;
 
   return (
     <div className="pb-20">
       <Topbar
-        title={isEditing ? "Editar Documento" : t("invoice_new.title")}
-        subtitle={isEditing ? `A editar o documento ${nextDocNumber}` : t("invoice_new.subtitle")}
+        title={isEditing ? (isLockedEmittedDoc ? "Consultar / Retificar Documento" : "Editar Rascunho") : t("invoice_new.title")}
+        subtitle={isEditing ? `Documento ${nextDocNumber}` : t("invoice_new.subtitle")}
       />
 
       <div className="mx-auto w-full max-w-[1600px] p-4 sm:p-6">
@@ -658,6 +1096,109 @@ function NovaFacturaPage() {
           
           {/* LEFT SIDE: FORM */}
           <div className="space-y-6">
+
+            {/* Compliance Banner when opening an already-emitted/canceled doc via editId */}
+            {isLockedEmittedDoc && editingDoc?.doc && (
+              <div className="rounded-2xl border border-amber/40 bg-amber/10 p-4 sm:p-5 space-y-3">
+                <div className="flex items-start gap-3">
+                  <div className="rounded-full bg-amber/20 p-2 text-amber-foreground shrink-0">
+                    <AlertTriangle className="h-5 w-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold text-foreground">
+                      Conformidade Fiscal (AT): Documento {editingDoc.doc.number} está {editingDoc.doc.status}
+                    </h3>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Documentos já emitidos ou cancelados são finais e não podem ser alterados diretamente. Escolha uma das ações legais abaixo para retificar, receber pagamento, gerar uma nova versão ou baixar o PDF:
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {(editingDoc.doc.type === "FT" || editingDoc.doc.type === "VD") && editingDoc.doc.status !== "cancelado" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate({
+                            to: "/painel/facturacao/nova",
+                            search: { type: "NC", refId: editingDoc.doc.id },
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 border border-destructive/20 px-3.5 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive hover:text-white transition"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        Emitir Nota de Crédito (NC)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate({
+                            to: "/painel/facturacao/nova",
+                            search: { type: "ND", refId: editingDoc.doc.id },
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 border border-warning/30 px-3.5 py-1.5 text-xs font-semibold text-warning-foreground hover:bg-warning/25 transition"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        Emitir Nota de Débito (ND)
+                      </button>
+                    </>
+                  )}
+                  {editingDoc.doc.type === "FT" && editingDoc.doc.status !== "cancelado" && editingDoc.doc.status !== "pago" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate({
+                          to: "/painel/facturacao/nova",
+                          search: { type: "RC", refId: editingDoc.doc.id },
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 transition"
+                    >
+                      <Receipt className="h-3.5 w-3.5" />
+                      Emitir Recibo (RC)
+                    </button>
+                  )}
+                  {editingDoc.doc.type === "CT" && editingDoc.doc.status !== "cancelado" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate({
+                          to: "/painel/facturacao/nova",
+                          search: { type: "FT", copyId: editingDoc.doc.id },
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 transition"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Converter para Fatura (FT)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate({
+                        to: "/painel/facturacao/nova",
+                        search: { type: editingDoc.doc.type, copyId: editingDoc.doc.id },
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted transition"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Nova Versão (Duplicar)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExportingNow}
+                    onClick={() => handleExportCurrentPdf(editingDoc.doc.number)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-primary-soft hover:text-primary transition"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Baixar PDF Atual
+                  </button>
+                </div>
+              </div>
+            )}
             
             {/* Header Options */}
             <div className="rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-soft space-y-6">
@@ -667,7 +1208,8 @@ function NovaFacturaPage() {
                   <select
                     value={docType}
                     onChange={(e) => setDocType(e.target.value as DocumentType)}
-                    className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    disabled={isLockedEmittedDoc}
+                    className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
                   >
                     <option value="FT">{t("invoice_new.type_ft")}</option>
                     <option value="VD">{t("invoice_new.type_vd")}</option>
@@ -724,10 +1266,14 @@ function NovaFacturaPage() {
                       <input type="text" value={ocasionalClient.nuit} onChange={e => setOcasionalClient({...ocasionalClient, nuit: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
                     </div>
                     <div>
+                      <label className="text-xs text-muted-foreground">Telefone</label>
+                      <input type="text" value={ocasionalClient.phone} onChange={e => setOcasionalClient({...ocasionalClient, phone: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                    </div>
+                    <div>
                       <label className="text-xs text-muted-foreground">{t("invoice_new.email")}</label>
                       <input type="email" value={ocasionalClient.email} onChange={e => setOcasionalClient({...ocasionalClient, email: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
                     </div>
-                    <div>
+                    <div className="sm:col-span-2">
                       <label className="text-xs text-muted-foreground">{t("invoice_new.address")}</label>
                       <input type="text" value={ocasionalClient.address} onChange={e => setOcasionalClient({...ocasionalClient, address: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
                     </div>
@@ -735,35 +1281,136 @@ function NovaFacturaPage() {
                 )}
               </div>
 
-              {/* Conditional Fields: References */}
+              {/* Conditional Fields: References (RC, NC, ND) */}
               {isRefDoc && (
                 <div className="rounded-xl bg-muted/30 p-4 border border-border/50 space-y-4">
-                  <h4 className="text-xs font-bold uppercase text-foreground">{t("invoice_new.ref_doc")}</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase text-foreground">{t("invoice_new.ref_doc")}</h4>
+                    {isApplyingReference && (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-primary font-medium">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        A carregar dados da fatura...
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="sm:col-span-2">
                       <label className="text-xs text-muted-foreground">{t("invoice_new.orig_inv")}</label>
-                      <select 
-                        value={referenceInvoice} 
-                        onChange={e => handleReferenceSelect(e.target.value)} 
-                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
-                      >
-                        <option value="">{t("invoice_new.select_inv")}</option>
-                        {pastInvoices.map(inv => (
-                          <option key={inv.id} value={inv.number}>{inv.number} - {inv.client_name}</option>
-                        ))}
-                      </select>
+                      <DocumentReferenceCombobox
+                        companyId={company?.id}
+                        allowedTypes={docType === "RC" ? ["FT", "VD"] : ["FT", "VD"]}
+                        selectedNumber={referenceInvoice}
+                        prioritizeUnpaid={docType === "RC"}
+                        showBalance={true}
+                        disabled={isLockedEmittedDoc}
+                        placeholder="Pesquisar por nº da fatura, nome do cliente ou NUIT..."
+                        onSelect={(doc, balance) => handleReferenceSelect(doc, balance, { asReference: true })}
+                      />
                     </div>
                     <div>
                       <label className="text-xs text-muted-foreground">{t("invoice_new.inv_date")}</label>
-                      <input type="date" value={referenceDate} onChange={e => setReferenceDate(e.target.value)} readOnly className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none opacity-70" />
+                      <input
+                        type="date"
+                        value={referenceDate}
+                        onChange={(e) => setReferenceDate(e.target.value)}
+                        readOnly
+                        className="mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none opacity-75"
+                      />
                     </div>
                     {docType !== "RC" && (
-                      <div className="sm:col-span-2">
+                      <div className="sm:col-span-3">
                         <label className="text-xs text-muted-foreground">{t("invoice_new.reason")}</label>
-                        <input type="text" placeholder={t("invoice_new.reason_placeholder")} value={reason} onChange={e => setReason(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                        <input
+                          type="text"
+                          placeholder={t("invoice_new.reason_placeholder")}
+                          value={reason}
+                          onChange={(e) => setReason(e.target.value)}
+                          className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                        />
                       </div>
                     )}
                   </div>
+
+                  {/* Invoice balance helper when issuing RC */}
+                  {docType === "RC" && referenceInvoice && selectedInvoiceBalance && (
+                    <div className="rounded-xl border border-border bg-card p-3 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span>
+                            Total Fatura:{" "}
+                            <strong className="text-foreground">
+                              {MT(selectedRefOriginalTotal ?? selectedInvoiceBalance.netTotal)}
+                            </strong>
+                          </span>
+                          {selectedInvoiceBalance.paidAmount > 0 && (
+                            <span className="text-primary font-semibold">
+                              Já Recebido: {MT(selectedInvoiceBalance.paidAmount)}
+                            </span>
+                          )}
+                          <span
+                            className={cn(
+                              "font-bold",
+                              selectedInvoiceBalance.remainingAmount <= 0.01
+                                ? "text-primary"
+                                : "text-warning-foreground",
+                            )}
+                          >
+                            Em Falta: {MT(selectedInvoiceBalance.remainingAmount)}
+                          </span>
+                        </div>
+                        {selectedInvoiceBalance.paidAmount > 0 &&
+                          selectedInvoiceBalance.remainingAmount > 0.01 && (
+                            <button
+                              type="button"
+                              onClick={fillRemainingBalanceLine}
+                              className="rounded-full bg-primary-soft px-3 py-1 text-[11px] font-semibold text-primary hover:bg-primary-soft/80 transition"
+                            >
+                              Preencher valor em falta ({MT(selectedInvoiceBalance.remainingAmount)})
+                            </button>
+                          )}
+                      </div>
+                      {selectedInvoiceBalance.effectiveStatus === "pago" && (
+                        <p className="text-[11px] text-amber-foreground font-medium">
+                          Nota: Esta fatura já consta como totalmente paga pelos recibos/créditos registados.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Optional Import Source for FT, VD, CT, GR */}
+              {canImportSource && (
+                <div className="rounded-xl bg-muted/20 p-4 border border-dashed border-border space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold uppercase text-muted-foreground">
+                      {isTransportDoc
+                        ? "Associar Fatura / Documento para Guia (Opcional)"
+                        : "Importar Dados de Cotação ou Fatura Anterior (Opcional)"}
+                    </label>
+                    {isApplyingReference && (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-primary font-medium">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        A importar linhas...
+                      </span>
+                    )}
+                  </div>
+                  <DocumentReferenceCombobox
+                    companyId={company?.id}
+                    allowedTypes={
+                      docType === "GR"
+                        ? ["FT", "VD", "CT"]
+                        : docType === "CT"
+                          ? ["CT", "FT"]
+                          : ["CT", "FT", "VD"]
+                    }
+                    selectedNumber={isTransportDoc ? referenceInvoice || importedDocNumber : importedDocNumber}
+                    showBalance={false}
+                    placeholder="Pesquisar por nº do documento, cliente ou NUIT para preencher tudo..."
+                    onSelect={(doc, balance) =>
+                      handleReferenceSelect(doc, balance, { asReference: isTransportDoc })
+                    }
+                  />
                 </div>
               )}
 
@@ -1257,22 +1904,57 @@ function NovaFacturaPage() {
                   </div>
                 )}
 
-                <div className="pt-4 grid grid-cols-2 gap-3 border-t border-border">
-                  <button 
-                    type="button" 
-                    onClick={() => navigate({ to: "/painel/facturacao" })}
-                    className="w-full rounded-full border border-border bg-background py-2.5 text-sm font-semibold text-foreground hover:bg-muted"
-                  >
-                    {t("invoice_new.cancel")}
-                  </button>
-                  <button 
-                    onClick={() => saveDocument.mutate()}
-                    disabled={saveDocument.isPending}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-70"
-                  >
-                    {saveDocument.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                    {isEditing ? "Guardar Alterações" : t("invoice_new.issue")}
-                  </button>
+                <div className="pt-4 border-t border-border space-y-2.5">
+                  {isLockedEmittedDoc ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => navigate({ to: "/painel/facturacao" })}
+                        className="w-full rounded-full border border-border bg-background py-2.5 text-sm font-semibold text-foreground hover:bg-muted"
+                      >
+                        Voltar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isExportingNow}
+                        onClick={() => handleExportCurrentPdf()}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-70"
+                      >
+                        {isExportingNow ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                        Baixar PDF
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => saveDocument.mutate("rascunho")}
+                          disabled={saveDocument.isPending}
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-border bg-background py-2.5 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-70"
+                        >
+                          {saveDocument.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileEdit className="h-4 w-4" />}
+                          {isEditing ? "Guardar Rascunho" : "Rascunho"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveDocument.mutate("emitido")}
+                          disabled={saveDocument.isPending}
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-70"
+                        >
+                          {saveDocument.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                          {isEditing ? "Emitir Documento" : t("invoice_new.issue")}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigate({ to: "/painel/facturacao" })}
+                        className="w-full rounded-full py-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition"
+                      >
+                        {t("invoice_new.cancel")} e voltar
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -1282,7 +1964,7 @@ function NovaFacturaPage() {
           {/* RIGHT SIDE: LIVE PREVIEW */}
           <div 
             ref={previewContainerRef}
-            className="flex flex-col items-center lg:sticky lg:top-8 bg-muted/20 rounded-3xl border border-border min-h-[500px] lg:h-[calc(100vh-8rem)] overflow-y-auto overflow-x-hidden relative w-full"
+            className="flex flex-col items-center lg:sticky lg:top-20 bg-muted/20 rounded-3xl border border-border min-h-[500px] lg:max-h-[calc(100vh-6rem)] overflow-y-auto overflow-x-hidden relative w-full"
           >
               <div className="w-full sticky top-0 bg-card/95 backdrop-blur-md z-10 p-4 sm:p-5 pb-3 border-b border-border/60 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1337,7 +2019,7 @@ function NovaFacturaPage() {
                       language={documentLanguage}
                      template={selectedTemplate}
                      company={company}
-                     client={clientId === "ocasional" ? ocasionalClient as any : selectedClient}
+                     client={clientId === "ocasional" ? ocasionalClient : selectedClient}
                      documentData={documentData}
                      items={items}
                      calculations={calculations}
@@ -1371,9 +2053,10 @@ function NovaFacturaPage() {
       >
         <DocumentPreview 
           id="pdf-export-content"
+          language={documentLanguage}
           template={selectedTemplate}
           company={company}
-          client={clientId === "ocasional" ? ocasionalClient as any : selectedClient}
+          client={clientId === "ocasional" ? ocasionalClient : selectedClient}
           documentData={{
             ...documentData,
             number: lastGeneratedNumber || documentData.number,
@@ -1407,35 +2090,45 @@ function NovaFacturaPage() {
 
       <SuccessModal
         isOpen={isSuccessModalOpen}
-        onClose={() => navigate({ to: "/painel/facturacao" })}
-        documentNumber={lastGeneratedNumber}
-        onDownload={async () => {
-          const exportElement = document.getElementById("pdf-export-content") || document.getElementById("pdf-content");
-          if (!exportElement) {
-            toast.error("Erro ao localizar elemento da fatura.");
-            return;
-          }
-          
-          const toastId = toast.loading("A gerar PDF de alta resolução...");
-          try {
-            const fileName = (lastGeneratedNumber || "fatura").replace(/\//g, '-');
-            await exportElementToPdf(exportElement as HTMLElement, `${fileName}.pdf`);
-            toast.dismiss(toastId);
-            toast.success("Download do PDF concluído com sucesso!");
-          } catch (error: any) {
-            console.error("Erro ao gerar PDF:", error);
-            toast.dismiss(toastId);
-            toast.error(error.message || "Erro ao gerar PDF.");
-          }
+        onClose={() => {
+          setIsSuccessModalOpen(false);
+          navigate({ to: "/painel/facturacao" });
         }}
+        documentNumber={lastGeneratedNumber}
+        mode={lastSaveMode}
+        onDownload={() => handleExportCurrentPdf()}
         onPrint={() => {
           const exportElement = document.getElementById("pdf-export-content") || document.getElementById("pdf-content");
           if (exportElement) {
-            printInvoiceElement(exportElement as HTMLElement, lastGeneratedNumber || "Fatura");
+            printInvoiceElement(exportElement as HTMLElement, lastGeneratedNumber || "Documento");
           }
         }}
-        onEmail={() => toast.success("Email enviado com sucesso!")}
+        onEmail={handleSendEmailClick}
+        isSendingEmail={isSendingEmail}
+        onContinueEditing={
+          lastSaveMode !== "issued" && lastSavedDocId
+            ? () => {
+                setIsSuccessModalOpen(false);
+                if (!editId) {
+                  navigate({
+                    to: "/painel/facturacao/nova",
+                    search: { editId: lastSavedDocId },
+                  });
+                }
+              }
+            : undefined
+        }
         onNew={resetForm}
+      />
+
+      <EmailPromptModal
+        isOpen={isEmailPromptOpen}
+        onClose={() => setIsEmailPromptOpen(false)}
+        onConfirm={executeEmailSend}
+        initialEmail={getCurrentRecipientInfo().email}
+        recipientName={getCurrentRecipientInfo().name}
+        documentLabel={lastGeneratedNumber || documentData.number}
+        isSending={isSendingEmail}
       />
     </div>
   );

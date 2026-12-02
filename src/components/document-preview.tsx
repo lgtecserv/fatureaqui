@@ -1,4 +1,4 @@
-import type { Company, DocumentType, DocumentItemFormState, InvoiceTemplateId } from "@/types";
+import type { Company, DocumentType, DocumentStatus, DocumentItemFormState, InvoiceTemplateId } from "@/types";
 import type { InvoiceLanguage } from "@/lib/invoice-translations";
 import { TemplateClassic } from "./invoice-templates/template-classic";
 import { TemplateCorporate } from "./invoice-templates/template-corporate";
@@ -12,6 +12,7 @@ export interface DocumentPreviewProps {
   client: any;
   documentData: {
     type: DocumentType;
+    status?: DocumentStatus;
     date: string;
     reference_invoice?: string;
     reference_date?: string;

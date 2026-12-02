@@ -15,7 +15,9 @@ import {
   Warehouse,
   ShoppingCart,
   Boxes,
-  ArrowRightLeft
+  ArrowRightLeft,
+  FileSignature,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -31,15 +33,25 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 
-const mainItems = [
+interface SidebarNavItem {
+  translationKey: string;
+  title: string;
+  url: string;
+  icon: LucideIcon;
+  isBeta?: boolean;
+  requiresPro?: boolean;
+}
+
+const mainItems: SidebarNavItem[] = [
   { translationKey: "sidebar.dashboard", title: "Dashboard", url: "/painel", icon: LayoutDashboard },
   { translationKey: "sidebar.documents", title: "Documentos", url: "/painel/facturacao", icon: FileText },
   { translationKey: "sidebar.clients", title: "Clientes", url: "/painel/clientes", icon: Users },
   { translationKey: "sidebar.products", title: "Artigos & Serviços", url: "/painel/produtos", icon: Package },
+  { translationKey: "sidebar.contracts", title: "Contratos (IA)", url: "/painel/contratos", icon: FileSignature, requiresPro: true },
   { translationKey: "sidebar.community", title: "Comunidade", url: "/painel/comunidade", icon: Users },
 ];
 
-const bottomItems = [
+const bottomItems: SidebarNavItem[] = [
   { translationKey: "sidebar.subscription", title: "Assinatura", url: "/painel/assinatura", icon: CreditCard },
   { translationKey: "sidebar.api", title: "API e Integrações", url: "/painel/api", icon: Code, requiresPro: true },
   { translationKey: "sidebar.support", title: "Suporte", url: "/painel/suporte", icon: LifeBuoy },
@@ -177,6 +189,9 @@ export function AppSidebar() {
                         <span className="text-[9px] font-bold uppercase tracking-wider bg-amber/20 text-amber-700 px-1.5 py-0.5 rounded-full shrink-0 group-data-[collapsible=icon]:hidden">
                           {t("sidebar.soon")}
                         </span>
+                      )}
+                      {item.requiresPro && !isProActive && (
+                        <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                       )}
                     </Link>
                   </SidebarMenuButton>

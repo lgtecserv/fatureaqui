@@ -1,6 +1,7 @@
 import { MT } from "@/lib/format";
 import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
+import { DocumentStatusWatermark } from "./document-status-watermark";
 import type { TemplateProps } from "./types";
 
 export function TemplateBoutique({
@@ -30,6 +31,7 @@ export function TemplateBoutique({
       className="w-[794px] min-h-[1123px] bg-white relative overflow-hidden text-[13px] text-gray-800 shadow-2xl border border-gray-100 flex flex-col justify-between p-12" 
       style={{ fontFamily: "'Helvetica Neue', Helvetica, Arial, sans-serif" }}
     >
+      <DocumentStatusWatermark status={documentData.status} />
       <div className="flex-1 flex flex-col">
         {/* --- TOP HEADER --- */}
         <div className="flex justify-between items-start mb-8">
@@ -206,6 +208,11 @@ export function TemplateBoutique({
 
               {/* Vertical divider + Terms and Bank details (Only for FT, CT, ND) */}
               <div className="border-l-2 border-red-500 pl-4 space-y-1 text-xs">
+                {documentData.reason && (
+                  <p className="text-gray-700 text-[11px] max-w-xs">
+                    <strong>Motivo:</strong> {documentData.reason}
+                  </p>
+                )}
                 <span className="font-black text-[11px] uppercase tracking-wider text-red-600 block">
                   {tr.labels.termsAndConditions}
                 </span>
