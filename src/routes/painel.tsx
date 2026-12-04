@@ -10,6 +10,9 @@ import { differenceInDays } from "date-fns";
 import { PageTransition } from "@/components/ui/page-transition";
 import { useTranslation } from "react-i18next";
 import { AiAssistantWidget } from "@/components/ai-assistant-widget";
+import { RealtimeNotificationHost } from "@/components/notification-banner";
+import { PushPermissionManager } from "@/components/push-permission-prompt";
+import { useNotifications, useRealtimeNotificationEffects } from "@/hooks/use-notifications";
 import type { Company } from "@/types";
 
 export const Route = createFileRoute("/painel")({
@@ -22,11 +25,14 @@ function PainelLayout() {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const { markAsRead } = useNotifications();
   const [initializing, setInitializing] = useState(true);
   const [isBlocked, setIsBlocked] = useState(false);
   const [blockReason, setBlockReason] = useState("");
   const [company, setCompany] = useState<Company | null>(null);
   const initializedUserIdRef = useRef<string | null>(null);
+
+  useRealtimeNotificationEffects(company?.id, false);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -262,6 +268,8 @@ function PainelLayout() {
           </PageTransition>
 
           <AiAssistantWidget company={company ?? undefined} />
+          <RealtimeNotificationHost onMarkRead={(id) => markAsRead.mutate(id)} />
+          <PushPermissionManager companyId={company?.id} isAdmin={false} />
         </SidebarInset>
       </div>
     </SidebarProvider>

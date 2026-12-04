@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "208361398614",
+    "project_id": "fature-aqui-36be3",
+    "storage_bucket": "fature-aqui-36be3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:208361398614:android:f49244eb8c7f74081576f7",
+        "android_client_info": {
+          "package_name": "com.fatureaqui.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAsdrXCY7MCkniO4opGwIjUjSl-pC8aYag"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

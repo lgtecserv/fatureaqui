@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.fatureaqui.app",
+      "sha256_cert_fingerprints": [
+        "07:CC:D9:2F:E8:13:85:AD:2F:99:DF:39:60:29:B7:CA:A6:32:7B:F2:97:CC:6F:C8:84:6E:94:8D:9E:EB:68:42"
+      ]
+    }
+  }
+]

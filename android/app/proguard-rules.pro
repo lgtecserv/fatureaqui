@@ -1,0 +1,3 @@
+-keep class com.fatureaqui.app.** { *; }
+-keep class com.google.androidbrowserhelper.** { *; }
+-dontwarn com.google.errorprone.annotations.**

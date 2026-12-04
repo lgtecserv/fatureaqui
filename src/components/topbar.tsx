@@ -39,10 +39,9 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
           <button className="grid h-9 w-9 place-items-center rounded-full border border-border bg-card text-muted-foreground transition hover:border-primary/40 hover:text-foreground">
             <HelpCircle className="h-4 w-4" />
           </button>
-          
-          <NotificationsMenu />
         </div>
-        <div className="flex items-center">
+        <div className="flex items-center gap-2">
+          <NotificationsMenu />
           <LanguageSwitcher />
         </div>
 

@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Building2, Upload, Lock, Palette, Save, Loader2, CreditCard, Sparkles, Crown, CheckCircle2 } from "lucide-react";
+import { Building2, Upload, Lock, Palette, Save, Loader2, CreditCard, Sparkles, Crown, CheckCircle2, BellRing } from "lucide-react";
 import { Topbar } from "@/components/topbar";
 import { useState, useRef, useEffect } from "react";
 import { StampGenerator } from "@/components/stamp-generator";
@@ -13,6 +13,7 @@ import { INVOICE_TEMPLATES, type InvoiceTemplateId } from "@/types";
 import { useProPlan } from "@/hooks/use-pro-plan";
 
 import { OnboardingChecklist } from "@/components/onboarding-checklist";
+import { PushSettingsCard } from "@/components/push-permission-prompt";
 
 export const Route = createFileRoute("/painel/definicoes")({
   component: DefinicoesPage,
@@ -93,7 +94,7 @@ function DefinicoesPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<"empresa" | "seguranca" | "aparencia">("empresa");
+  const [activeTab, setActiveTab] = useState<"empresa" | "seguranca" | "aparencia" | "notificacoes">("empresa");
   const formRef = useRef<HTMLFormElement>(null);
   
   // Security State
@@ -142,7 +143,7 @@ function DefinicoesPage() {
   }, [company]);
 
   const updateCompany = useMutation({
-    mutationFn: async (updates: any) => {
+    mutationFn: async (updates: Record<string, unknown>) => {
       if (!company) return;
       const { error } = await supabase
         .from("companies")
@@ -298,9 +299,9 @@ function DefinicoesPage() {
 
       updateCompany.mutate({ logo_url: publicUrl });
       toast.success(t("settings.msg_logo_success"));
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Upload error:", error);
-      toast.error(t("settings.msg_logo_error") + error.message);
+      toast.error(t("settings.msg_logo_error") + (error instanceof Error ? error.message : String(error)));
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -311,6 +312,7 @@ function DefinicoesPage() {
     { id: "empresa" as const, label: t("settings.tab_company"), icon: Building2 },
     { id: "seguranca" as const, label: t("settings.tab_security"), icon: Lock },
     { id: "aparencia" as const, label: t("settings.tab_appearance"), icon: Palette },
+    { id: "notificacoes" as const, label: "Notificações Push", icon: BellRing },
   ];
 
   return (
@@ -776,6 +778,10 @@ function DefinicoesPage() {
               </>
             )}
           </div>
+        )}
+        {/* Notificações Push Tab */}
+        {activeTab === "notificacoes" && (
+          <PushSettingsCard companyId={company?.id} isAdmin={false} />
         )}
       </div>
     </>

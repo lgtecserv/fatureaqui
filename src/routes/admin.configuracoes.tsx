@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTranslation } from "react-i18next";
+import { PushSettingsCard } from "@/components/push-permission-prompt";
 
 export const Route = createFileRoute("/admin/configuracoes")({
   component: AdminConfiguracoesPage,
@@ -328,6 +329,10 @@ function AdminConfiguracoesPage() {
           </Button>
         </div>
       </form>
+
+      <div className="mt-8">
+        <PushSettingsCard isAdmin />
+      </div>
     </div>
   );
 }

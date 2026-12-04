@@ -1,18 +1,61 @@
 {
+  "id": "/",
   "name": "FatureAqui Moçambique",
   "short_name": "FatureAqui",
-  "description": "Software de faturação online em Moçambique com certificação AT.",
+  "description": "Sistema de faturação empresarial, contratos com IA e rede comercial em Moçambique certificado pela AT.",
+  "lang": "pt-MZ",
   "start_url": "/painel",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#ffffff",
-  "theme_color": "#0ea5e9",
+  "theme_color": "#02664D",
   "orientation": "portrait-primary",
+  "categories": ["business", "finance", "productivity"],
   "icons": [
     {
-      "src": "/favicon.png",
-      "sizes": "192x192 512x512",
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Nova Fatura / VD",
+      "short_name": "Nova Fatura",
+      "url": "/painel/facturacao/nova",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Contratos com IA",
+      "short_name": "Contratos IA",
+      "url": "/painel/contratos",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Comunidade Empresarial",
+      "short_name": "Comunidade",
+      "url": "/painel/comunidade",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
