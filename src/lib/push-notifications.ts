@@ -5,8 +5,12 @@ const FALLBACK_VAPID_PUBLIC_KEY =
   "BNOKnZccQR9FDh9h95DTDa63kF6bHhnK0a7aPkPpBr4CnN0ETwmVCWwDIVLE4UJaTSalew3WWDRGv_jQmoOPtu8";
 
 interface CapacitorPushPlugin {
-  checkPermissions: () => Promise<{ receive: "prompt" | "prompt-with-rationale" | "granted" | "denied" }>;
-  requestPermissions: () => Promise<{ receive: "prompt" | "prompt-with-rationale" | "granted" | "denied" }>;
+  checkPermissions: () => Promise<{
+    receive: "prompt" | "prompt-with-rationale" | "granted" | "denied";
+  }>;
+  requestPermissions: () => Promise<{
+    receive: "prompt" | "prompt-with-rationale" | "granted" | "denied";
+  }>;
   register: () => Promise<void>;
   createChannel?: (channel: {
     id: string;
@@ -19,7 +23,10 @@ interface CapacitorPushPlugin {
     lightColor?: string;
     vibration?: boolean;
   }) => Promise<void>;
-  addListener: (eventName: string, handler: (data: unknown) => void) => Promise<{ remove: () => void }>;
+  addListener: (
+    eventName: string,
+    handler: (data: unknown) => void,
+  ) => Promise<{ remove: () => void }>;
 }
 
 interface CapacitorGlobal {
@@ -31,11 +38,7 @@ interface CapacitorGlobal {
 }
 
 export type PushSupportState =
-  | "unsupported"
-  | "granted"
-  | "denied"
-  | "default"
-  | "ios-install-required";
+  "unsupported" | "granted" | "denied" | "default" | "ios-install-required";
 
 export interface ForegroundPushEvent {
   title: string;
@@ -44,22 +47,45 @@ export interface ForegroundPushEvent {
   type?: string;
 }
 
+interface FatureAquiAndroidBridge {
+  getNotificationPermissionState?: () => PushSupportState;
+  getFcmToken?: () => string;
+  requestNotificationPermission?: () => void;
+  saveDownloadedFile?: (dataUrl: string, filename: string, mimeType: string) => void;
+  printPage?: () => void;
+  playSystemSound?: () => void;
+}
+
+interface NativeBridgeWindow extends Window {
+  Capacitor?: CapacitorGlobal;
+  FatureAquiAndroid?: FatureAquiAndroidBridge;
+  __onFatureAquiNativePushToken?: (token: string) => void;
+  __onFatureAquiNativePermResult?: (state: PushSupportState, token: string) => void;
+  __onFatureAquiPushReceived?: (evt: ForegroundPushEvent) => void;
+}
+
 function getCapacitorGlobal(): CapacitorGlobal | null {
   if (typeof window === "undefined") return null;
-  return (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor || null;
+  return (window as unknown as NativeBridgeWindow).Capacitor || null;
+}
+
+function getAndroidNativeBridge(): FatureAquiAndroidBridge | null {
+  if (typeof window === "undefined") return null;
+  return (window as unknown as NativeBridgeWindow).FatureAquiAndroid || null;
 }
 
 export function isCapacitorNativeAndroid(): boolean {
   const cap = getCapacitorGlobal();
   return Boolean(
     cap?.isNativePlatform?.() &&
-      cap?.Plugins?.PushNotifications &&
-      (cap.getPlatform?.() === "android" || cap.getPlatform?.() === "ios"),
+    cap?.Plugins?.PushNotifications &&
+    (cap.getPlatform?.() === "android" || cap.getPlatform?.() === "ios"),
   );
 }
 
 function detectClientPlatform(): "web" | "android" | "ios" | "desktop" {
   if (typeof navigator === "undefined") return "web";
+  if (getAndroidNativeBridge()) return "android";
   const cap = getCapacitorGlobal();
   if (cap?.isNativePlatform?.()) {
     const p = cap.getPlatform?.();
@@ -73,6 +99,7 @@ function detectClientPlatform(): "web" | "android" | "ios" | "desktop" {
 }
 
 function detectDeviceLabel(): string {
+  if (getAndroidNativeBridge()) return "App Android FatureAqui";
   if (typeof navigator === "undefined") return "Navegador";
   const ua = navigator.userAgent;
   if (/Android/i.test(ua)) return "Android (FatureAqui App / Chrome)";
@@ -107,6 +134,15 @@ function arrayBufferToBase64Url(buf: ArrayBuffer | null): string | null {
 export async function getPushSupportState(): Promise<PushSupportState> {
   if (typeof window === "undefined") return "unsupported";
 
+  const androidBridge = getAndroidNativeBridge();
+  if (androidBridge?.getNotificationPermissionState) {
+    try {
+      return androidBridge.getNotificationPermissionState();
+    } catch {
+      return "default";
+    }
+  }
+
   const cap = getCapacitorGlobal();
   const nativePush = cap?.Plugins?.PushNotifications;
   if (cap?.isNativePlatform?.() && nativePush) {
@@ -126,7 +162,11 @@ export async function getPushSupportState(): Promise<PushSupportState> {
     window.matchMedia?.("(display-mode: standalone)").matches ||
     Boolean((navigator as unknown as { standalone?: boolean }).standalone);
 
-  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+  if (
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window)
+  ) {
     if (isIos && !isStandalone) return "ios-install-required";
     return "unsupported";
   }
@@ -236,7 +276,11 @@ async function setupCapacitorNativePush(opts: {
   });
 
   await push.addListener("pushNotificationReceived", (notifData) => {
-    const notif = notifData as { title?: string; body?: string; data?: { url?: string; type?: string } };
+    const notif = notifData as {
+      title?: string;
+      body?: string;
+      data?: { url?: string; type?: string };
+    };
     opts.onForegroundPush?.({
       title: notif.title || "FatureAqui",
       body: notif.body || "Nova notificação recebida.",
@@ -255,6 +299,69 @@ async function setupCapacitorNativePush(opts: {
   return { granted: true };
 }
 
+async function setupAndroidWebViewPush(
+  bridge: FatureAquiAndroidBridge,
+  opts: {
+    userId: string;
+    companyId?: string | null;
+    isAdmin: boolean;
+    onForegroundPush?: (evt: ForegroundPushEvent) => void;
+    requestIfNeeded: boolean;
+  },
+): Promise<{ granted: boolean; reason?: string }> {
+  const win = window as unknown as NativeBridgeWindow;
+
+  const persistFcmToken = (token: string | undefined | null) => {
+    if (!token) return;
+    saveSubscriptionToSupabase({
+      userId: opts.userId,
+      companyId: opts.companyId,
+      isAdmin: opts.isAdmin,
+      provider: "fcm",
+      endpoint: `fcm://${token}`,
+      fcmToken: token,
+    }).catch(console.error);
+  };
+
+  win.__onFatureAquiNativePushToken = (token) => {
+    persistFcmToken(token);
+  };
+
+  win.__onFatureAquiPushReceived = (evt) => {
+    opts.onForegroundPush?.({
+      title: evt.title || "FatureAqui",
+      body: evt.body || "Nova notificação recebida.",
+      link: evt.link,
+      type: evt.type,
+    });
+  };
+
+  let state: PushSupportState = bridge.getNotificationPermissionState?.() ?? "default";
+
+  if (state !== "granted" && opts.requestIfNeeded && bridge.requestNotificationPermission) {
+    state = await new Promise<PushSupportState>((resolve) => {
+      const timeout = window.setTimeout(() => resolve("default"), 15000);
+      win.__onFatureAquiNativePermResult = (nextState, token) => {
+        window.clearTimeout(timeout);
+        if (token) persistFcmToken(token);
+        resolve(nextState);
+      };
+      bridge.requestNotificationPermission?.();
+    });
+  }
+
+  if (state !== "granted") {
+    return { granted: false, reason: state };
+  }
+
+  const currentToken = bridge.getFcmToken?.();
+  if (currentToken) {
+    persistFcmToken(currentToken);
+  }
+
+  return { granted: true };
+}
+
 export async function registerDeviceForPushNotifications(opts: {
   userId: string;
   companyId?: string | null;
@@ -264,6 +371,17 @@ export async function registerDeviceForPushNotifications(opts: {
   onNavigate?: (url: string) => void;
 }): Promise<{ granted: boolean; reason?: string }> {
   if (typeof window === "undefined") return { granted: false, reason: "ssr" };
+
+  const androidBridge = getAndroidNativeBridge();
+  if (androidBridge) {
+    return setupAndroidWebViewPush(androidBridge, {
+      userId: opts.userId,
+      companyId: opts.companyId,
+      isAdmin: opts.isAdmin,
+      onForegroundPush: opts.onForegroundPush,
+      requestIfNeeded: Boolean(opts.requestIfNeeded),
+    });
+  }
 
   if (isCapacitorNativeAndroid()) {
     return setupCapacitorNativePush({
@@ -276,7 +394,11 @@ export async function registerDeviceForPushNotifications(opts: {
     });
   }
 
-  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+  if (
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window)
+  ) {
     return { granted: false, reason: "unsupported" };
   }
 

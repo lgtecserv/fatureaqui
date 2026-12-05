@@ -11,21 +11,27 @@ import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
-import com.google.androidbrowserhelper.trusted.LauncherActivity;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 
 public class FatureAquiFirebaseMessagingService extends FirebaseMessagingService {
+
+    public static final String PREFS_NAME = "fatureaqui_push_prefs";
+    public static final String KEY_FCM_TOKEN = "fcm_token";
+
+    @Override
+    public void onNewToken(@NonNull String token) {
+        super.onNewToken(token);
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_FCM_TOKEN, token)
+                .apply();
+        MainActivity.notifyTokenRefreshed(token);
+    }
+
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         super.onMessageReceived(remoteMessage);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED) {
-                return;
-            }
-        }
 
         String title = remoteMessage.getNotification() != null && remoteMessage.getNotification().getTitle() != null
                 ? remoteMessage.getNotification().getTitle()
@@ -34,11 +40,24 @@ public class FatureAquiFirebaseMessagingService extends FirebaseMessagingService
                 ? remoteMessage.getNotification().getBody()
                 : remoteMessage.getData().getOrDefault("message", "Nova notificação no sistema.");
         String path = remoteMessage.getData().getOrDefault("url", "/painel");
-        String targetUrl = path.startsWith("http") ? path : "https://www.fatureaqui.com" + path;
+        String type = remoteMessage.getData().getOrDefault("type", "info");
 
-        Intent intent = new Intent(this, LauncherActivity.class);
+        if (MainActivity.dispatchForegroundNotification(title, body, path, type)) {
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        }
+
+        String targetUrl = path.startsWith("http") ? path : "https://www.fatureaqui.com" + path;
+        Intent intent = new Intent(this, MainActivity.class);
         intent.setAction(Intent.ACTION_VIEW);
         intent.setData(Uri.parse(targetUrl));
+        intent.putExtra("url", path);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
 
         PendingIntent pendingIntent = PendingIntent.getActivity(

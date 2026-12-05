@@ -1,3 +1,6 @@
 -keep class com.fatureaqui.app.** { *; }
--keep class com.google.androidbrowserhelper.** { *; }
+-keepclassmembers class com.fatureaqui.app.** {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepattributes JavascriptInterface,RuntimeVisibleAnnotations
 -dontwarn com.google.errorprone.annotations.**

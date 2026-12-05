@@ -52,6 +52,16 @@ export function playNotificationChime(): void {
   if (nowMs - lastPlayedAt < 700) return;
   lastPlayedAt = nowMs;
 
+  if (typeof window !== "undefined") {
+    const nativeBridge = (
+      window as unknown as { FatureAquiAndroid?: { playSystemSound?: () => void } }
+    ).FatureAquiAndroid;
+    if (nativeBridge?.playSystemSound) {
+      nativeBridge.playSystemSound();
+      return;
+    }
+  }
+
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
