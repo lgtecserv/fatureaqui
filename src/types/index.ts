@@ -3,65 +3,65 @@
 // ============================================================
 
 // Document Types
-export type DocumentType = 'VD' | 'FT' | 'RC' | 'NC' | 'ND' | 'CT' | 'GR';
+export type DocumentType = "VD" | "FT" | "RC" | "NC" | "ND" | "CT" | "GR";
 
-export type DocumentStatus = 'rascunho' | 'emitido' | 'parcial' | 'pago' | 'pendente' | 'cancelado';
+export type DocumentStatus = "rascunho" | "emitido" | "parcial" | "pago" | "pendente" | "cancelado";
 
-export type ItemType = 'produto' | 'servico';
+export type ItemType = "produto" | "servico";
 
-export type DiscountType = 'percentagem' | 'valor';
+export type DiscountType = "percentagem" | "valor";
 
-export type PaymentMethod = 'numerario' | 'mpesa' | 'emola' | 'transferencia';
+export type PaymentMethod = "numerario" | "mpesa" | "emola" | "transferencia";
 
-export type Currency = 'MZN' | 'USD' | 'EUR' | 'ZAR';
+export type Currency = "MZN" | "USD" | "EUR" | "ZAR";
 
-export type Language = 'pt' | 'en';
+export type Language = "pt" | "en";
 
-export type Theme = 'light' | 'dark';
+export type Theme = "light" | "dark";
 
 // Document type labels
 export const DOCUMENT_TYPE_LABELS: Record<DocumentType, string> = {
-  VD: 'Venda a Dinheiro',
-  FT: 'Fatura',
-  RC: 'Recibo',
-  NC: 'Nota de Crédito',
-  ND: 'Nota de Débito',
-  CT: 'Cotação',
-  GR: 'Guia de Remessa',
+  VD: "Venda a Dinheiro",
+  FT: "Fatura",
+  RC: "Recibo",
+  NC: "Nota de Crédito",
+  ND: "Nota de Débito",
+  CT: "Cotação",
+  GR: "Guia de Remessa",
 };
 
 export const DOCUMENT_TYPE_PREFIXES: Record<DocumentType, string> = {
-  VD: 'VD',
-  FT: 'FT',
-  RC: 'RC',
-  NC: 'NC',
-  ND: 'ND',
-  CT: 'CT',
-  GR: 'GR',
+  VD: "VD",
+  FT: "FT",
+  RC: "RC",
+  NC: "NC",
+  ND: "ND",
+  CT: "CT",
+  GR: "GR",
 };
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
-  numerario: 'Numerário',
-  mpesa: 'M-Pesa',
-  emola: 'e-Mola',
-  transferencia: 'Transferência Bancária',
+  numerario: "Numerário",
+  mpesa: "M-Pesa",
+  emola: "e-Mola",
+  transferencia: "Transferência Bancária",
 };
 
 export const CURRENCY_LABELS: Record<Currency, string> = {
-  MZN: 'MZN - Metical Moçambicano',
-  USD: 'USD - Dólar Americano',
-  EUR: 'EUR - Euro',
-  ZAR: 'ZAR - Rand Sul-Africano',
+  MZN: "MZN - Metical Moçambicano",
+  USD: "USD - Dólar Americano",
+  EUR: "EUR - Euro",
+  ZAR: "ZAR - Rand Sul-Africano",
 };
 
 export const CURRENCY_SYMBOLS: Record<Currency, string> = {
-  MZN: 'MT',
-  USD: '$',
-  EUR: '€',
-  ZAR: 'R',
+  MZN: "MT",
+  USD: "$",
+  EUR: "€",
+  ZAR: "R",
 };
 
-export type InvoiceTemplateId = 'classic' | 'corporate' | 'modern' | 'geometric' | 'boutique';
+export type InvoiceTemplateId = "classic" | "corporate" | "modern" | "geometric" | "boutique";
 
 export interface InvoiceTemplateInfo {
   id: InvoiceTemplateId;
@@ -73,37 +73,37 @@ export interface InvoiceTemplateInfo {
 
 export const INVOICE_TEMPLATES: InvoiceTemplateInfo[] = [
   {
-    id: 'classic',
-    name: 'Onda Geométrica',
-    subtitle: 'Modelo Padrão — Elegante, fluido e universal',
+    id: "classic",
+    name: "Onda Geométrica",
+    subtitle: "Modelo Padrão — Elegante, fluido e universal",
     isPro: false,
   },
   {
-    id: 'corporate',
-    name: 'Corporativo Dourado',
-    subtitle: 'Estruturado com tabela em grelha e total destacado',
-    badge: 'PRO',
+    id: "corporate",
+    name: "Corporativo Dourado",
+    subtitle: "Estruturado com tabela em grelha e total destacado",
+    badge: "PRO",
     isPro: true,
   },
   {
-    id: 'modern',
-    name: 'Moderno Executivo',
-    subtitle: 'Minimalista com cabeçalho contrastante e total due',
-    badge: 'PRO',
+    id: "modern",
+    name: "Moderno Executivo",
+    subtitle: "Minimalista com cabeçalho contrastante e total due",
+    badge: "PRO",
     isPro: true,
   },
   {
-    id: 'geometric',
-    name: 'Geométrico Angular',
-    subtitle: 'Faixas diagonais arrojadas e visual tecnológico',
-    badge: 'PRO',
+    id: "geometric",
+    name: "Geométrico Angular",
+    subtitle: "Faixas diagonais arrojadas e visual tecnológico",
+    badge: "PRO",
     isPro: true,
   },
   {
-    id: 'boutique',
-    name: 'Boutique Editorial',
-    subtitle: 'Tipografia suíça limpa, traços finos e Obrigado',
-    badge: 'PRO',
+    id: "boutique",
+    name: "Boutique Editorial",
+    subtitle: "Tipografia suíça limpa, traços finos e Obrigado",
+    badge: "PRO",
     isPro: true,
   },
 ];
@@ -243,7 +243,7 @@ export interface DocumentFormState {
   items: DocumentItemFormState[];
   observations: string;
   payment_terms: string;
-  payment_method: PaymentMethod | '';
+  payment_method: PaymentMethod | "";
   // VD
   amount_received: string;
   // FT
@@ -296,20 +296,20 @@ export interface DashboardStats {
 
 // Contracts (AI Legal Module)
 export type ContractType =
-  | 'trabalho_prazo_certo'
-  | 'trabalho_indeterminado'
-  | 'prestacao_servicos'
-  | 'fornecimento'
-  | 'arrendamento'
-  | 'nda'
-  | 'parceria'
-  | 'personalizado';
+  | "trabalho_prazo_certo"
+  | "trabalho_indeterminado"
+  | "prestacao_servicos"
+  | "fornecimento"
+  | "arrendamento"
+  | "nda"
+  | "parceria"
+  | "personalizado";
 
-export type ContractStatus = 'rascunho' | 'finalizado';
+export type ContractStatus = "rascunho" | "finalizado";
 
 export interface ContractChatMessage {
   id: string;
-  role: 'user' | 'assistant';
+  role: "user" | "assistant";
   content: string;
   timestamp: string;
 }
@@ -327,6 +327,57 @@ export interface Contract {
   counterparty_address: string | null;
   content_markdown: string;
   ai_messages: ContractChatMessage[];
+  created_at: string;
+  updated_at: string;
+}
+
+// Payment Schedules & Agenda (Receivables & Payables)
+export type PaymentScheduleDirection = "receivable" | "payable";
+
+export type PaymentScheduleCategory =
+  "fatura" | "fornecedor" | "renda" | "salarios" | "impostos" | "servicos" | "geral";
+
+export type PaymentScheduleMethod =
+  "numerario" | "mpesa" | "emola" | "transferencia" | "cheque" | "outro";
+
+export type PaymentScheduleStatus = "pending" | "paid" | "overdue" | "cancelled";
+
+export type PaymentRecurrenceInterval = "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+
+export interface PaymentSchedule {
+  id: string;
+  company_id: string;
+  user_id: string;
+  direction: PaymentScheduleDirection;
+  counterparty_name: string;
+  counterparty_phone: string | null;
+  counterparty_email: string | null;
+  client_id: string | null;
+  supplier_id: string | null;
+  document_id: string | null;
+  receipt_document_id: string | null;
+  title: string;
+  category: PaymentScheduleCategory;
+  amount: number;
+  paid_amount: number;
+  currency: string;
+  due_date: string;
+  paid_at: string | null;
+  paid_date: string | null;
+  installment_number: number;
+  total_installments: number;
+  installment_group_id: string | null;
+  is_recurring: boolean;
+  recurrence_interval: PaymentRecurrenceInterval | null;
+  recurrence_day: number | null;
+  payment_method: PaymentScheduleMethod;
+  payment_account_details: string | null;
+  notes: string | null;
+  status: PaymentScheduleStatus;
+  remind_days_before: number[];
+  remind_on_overdue: boolean;
+  last_reminded_offset: number | null;
+  last_reminded_on: string | null;
   created_at: string;
   updated_at: string;
 }

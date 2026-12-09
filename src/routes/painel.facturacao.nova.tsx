@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { MT } from "@/lib/format";
 import { EmailPromptModal } from "@/components/email-prompt-modal";
+import { PaymentScheduleModal } from "@/components/payment-schedule-modal";
 import { sendDocumentByEmail } from "@/lib/document-email";
 import type {
   Document,
@@ -62,7 +63,9 @@ export const Route = createFileRoute("/painel/facturacao/nova")({
     const rawType = typeof search.type === "string" ? search.type.toUpperCase() : undefined;
     return {
       editId: typeof search.editId === "string" ? search.editId : undefined,
-      type: VALID_DOC_TYPES.includes(rawType as DocumentType) ? (rawType as DocumentType) : undefined,
+      type: VALID_DOC_TYPES.includes(rawType as DocumentType)
+        ? (rawType as DocumentType)
+        : undefined,
       refId: typeof search.refId === "string" ? search.refId : undefined,
       copyId: typeof search.copyId === "string" ? search.copyId : undefined,
     };
@@ -92,6 +95,7 @@ function NovaFacturaPage() {
   const [isExportingNow, setIsExportingNow] = useState(false);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [isEmailPromptOpen, setIsEmailPromptOpen] = useState(false);
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
 
   // Template & Language State
   const [selectedTemplate, setSelectedTemplate] = useState<InvoiceTemplateId>("classic");
@@ -102,13 +106,14 @@ function NovaFacturaPage() {
   const [clientId, setClientId] = useState<string>("");
   const [date, setDate] = useState(toLocalIsoDate());
   const [observations, setObservations] = useState("");
-  
+
   // Reference Fields (RC, NC, ND, or optional source import)
   const [referenceInvoice, setReferenceInvoice] = useState("");
   const [referenceDate, setReferenceDate] = useState("");
   const [reason, setReason] = useState("");
   const [importedDocNumber, setImportedDocNumber] = useState("");
-  const [selectedInvoiceBalance, setSelectedInvoiceBalance] = useState<ReferenceBalanceSummary | null>(null);
+  const [selectedInvoiceBalance, setSelectedInvoiceBalance] =
+    useState<ReferenceBalanceSummary | null>(null);
   const [selectedRefOriginalTotal, setSelectedRefOriginalTotal] = useState<number | null>(null);
   const [isApplyingReference, setIsApplyingReference] = useState(false);
 
@@ -135,7 +140,7 @@ function NovaFacturaPage() {
     nuit: "",
     email: "",
     phone: "",
-    address: ""
+    address: "",
   });
 
   const [items, setItems] = useState<DocumentItemFormState[]>([
@@ -161,7 +166,11 @@ function NovaFacturaPage() {
     queryKey: ["company", user?.id],
     queryFn: async () => {
       if (!user) return null;
-      const { data } = await supabase.from("companies").select("*").eq("user_id", user.id).maybeSingle();
+      const { data } = await supabase
+        .from("companies")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
       return data;
     },
     enabled: !!user,
@@ -179,7 +188,11 @@ function NovaFacturaPage() {
     queryKey: ["clients", company?.id],
     queryFn: async () => {
       if (!company) return [];
-      const { data } = await supabase.from("clients").select("*").eq("company_id", company.id).order("name");
+      const { data } = await supabase
+        .from("clients")
+        .select("*")
+        .eq("company_id", company.id)
+        .order("name");
       return data || [];
     },
     enabled: !!company,
@@ -192,17 +205,19 @@ function NovaFacturaPage() {
       if (!company) return [];
       const { data, error } = await supabase
         .from("product_variants")
-        .select(`
+        .select(
+          `
           id,
           sku,
           price,
           products!inner (
             *
           )
-        `)
+        `,
+        )
         .eq("products.company_id", company.id)
         .order("id");
-        
+
       if (error) throw error;
       return data || [];
     },
@@ -234,7 +249,7 @@ function NovaFacturaPage() {
   });
 
   // Fetch source document when opened via ?refId=... or ?copyId=...
-  const sourceDocId = !editId ? (search?.refId || search?.copyId) : undefined;
+  const sourceDocId = !editId ? search?.refId || search?.copyId : undefined;
   const { data: sourceDocData } = useQuery({
     queryKey: ["source_document", sourceDocId],
     queryFn: async () => {
@@ -275,7 +290,10 @@ function NovaFacturaPage() {
         const netTotal = Math.max(0, (Number(doc.total) || 0) + debitNotesTotal - creditNotesTotal);
         const remainingAmount = Math.max(0, netTotal - paidAmount);
         let effectiveStatus: DocumentStatus = "emitido";
-        if (remainingAmount <= 0.01 && (paidAmount > 0 || creditNotesTotal >= (Number(doc.total) || 0))) {
+        if (
+          remainingAmount <= 0.01 &&
+          (paidAmount > 0 || creditNotesTotal >= (Number(doc.total) || 0))
+        ) {
           effectiveStatus = "pago";
         } else if (paidAmount > 0.01) {
           effectiveStatus = "parcial";
@@ -296,7 +314,12 @@ function NovaFacturaPage() {
   });
 
   const matchAndPopulateClient = useCallback(
-    (sourceDoc: Pick<Document, "client_name" | "client_nuit" | "client_email" | "client_phone" | "client_address">) => {
+    (
+      sourceDoc: Pick<
+        Document,
+        "client_name" | "client_nuit" | "client_email" | "client_phone" | "client_address"
+      >,
+    ) => {
       const targetName = (sourceDoc.client_name || "").trim().toLowerCase();
       const targetNuit = (sourceDoc.client_nuit || "").trim();
       const matched = clients.find(
@@ -384,7 +407,11 @@ function NovaFacturaPage() {
 
       if (targetType === "RC") {
         setObservations(`Pagamento referente ao documento ${sourceDoc.number}`);
-      } else if (!asReference && sourceDoc.type === "CT" && (targetType === "FT" || targetType === "VD")) {
+      } else if (
+        !asReference &&
+        sourceDoc.type === "CT" &&
+        (targetType === "FT" || targetType === "VD")
+      ) {
         setObservations(
           sourceDoc.observations
             ? `${sourceDoc.observations}\nReferente à Cotação ${sourceDoc.number}`
@@ -457,7 +484,16 @@ function NovaFacturaPage() {
       targetType,
       balance: sourceDocData.balance,
     });
-  }, [editId, sourceDocId, sourceDocData, search?.type, search?.refId, company, clientsFetched, applySourceDocument]);
+  }, [
+    editId,
+    sourceDocId,
+    sourceDocData,
+    search?.type,
+    search?.refId,
+    company,
+    clientsFetched,
+    applySourceDocument,
+  ]);
 
   const [nextDocNumber, setNextDocNumber] = useState<string>("");
   const [previewScale, setPreviewScale] = useState<number>(1);
@@ -547,7 +583,8 @@ function NovaFacturaPage() {
       toast.success(`Dados de ${selectedDoc.number} carregados automaticamente.`);
     } catch (err) {
       console.error(err);
-      const message = err instanceof Error ? err.message : "Erro ao carregar itens do documento selecionado.";
+      const message =
+        err instanceof Error ? err.message : "Erro ao carregar itens do documento selecionado.";
       toast.error(message);
     } finally {
       setIsApplyingReference(false);
@@ -557,8 +594,7 @@ function NovaFacturaPage() {
   const fillRemainingBalanceLine = () => {
     if (!selectedInvoiceBalance || selectedInvoiceBalance.remainingAmount <= 0) return;
     const remaining = selectedInvoiceBalance.remainingAmount;
-    const taxMultiplier =
-      1 + (hasIva ? ivaRate / 100 : 0) + (hasIspc ? ispcRate / 100 : 0);
+    const taxMultiplier = 1 + (hasIva ? ivaRate / 100 : 0) + (hasIspc ? ispcRate / 100 : 0);
     const netUnitPrice = remaining / taxMultiplier;
 
     setItems([
@@ -664,10 +700,12 @@ function NovaFacturaPage() {
     setIsExportingNow(true);
     const toastId = toast.loading("A preparar PDF...");
     try {
-      const targetName = (fileTitle || lastGeneratedNumber || documentData.number || "documento").replace(
-        /\//g,
-        "-",
-      );
+      const targetName = (
+        fileTitle ||
+        lastGeneratedNumber ||
+        documentData.number ||
+        "documento"
+      ).replace(/\//g, "-");
       const activeClient = clientId === "ocasional" ? ocasionalClient : selectedClient;
       const vectorOk = await exportDocumentDataToVectorPdf({
         language: documentLanguage,
@@ -817,7 +855,11 @@ function NovaFacturaPage() {
 
       // Check Billing Limits only when creating a new document
       if (!isEditing) {
-        const { data: settings } = await supabase.from("system_settings").select("*").limit(1).maybeSingle();
+        const { data: settings } = await supabase
+          .from("system_settings")
+          .select("*")
+          .limit(1)
+          .maybeSingle();
         const { data: subscription } = await supabase
           .from("subscriptions")
           .select("*")
@@ -833,8 +875,12 @@ function NovaFacturaPage() {
           const docLimit = settings?.free_plan_docs_limit || 5;
 
           const now = new Date();
-          const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split("T")[0];
-          const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split("T")[0];
+          const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
+            .toISOString()
+            .split("T")[0];
+          const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0)
+            .toISOString()
+            .split("T")[0];
 
           const { count } = await supabase
             .from("documents")
@@ -914,7 +960,10 @@ function NovaFacturaPage() {
         doc = updatedDoc as Document;
 
         // Delete existing items to replace with updated set
-        const { error: delErr } = await supabase.from("document_items").delete().eq("document_id", editId);
+        const { error: delErr } = await supabase
+          .from("document_items")
+          .delete()
+          .eq("document_id", editId);
         if (delErr) throw delErr;
       } else {
         const { data: lastDoc } = await supabase
@@ -979,7 +1028,8 @@ function NovaFacturaPage() {
         const price = parseFloat(item.unit_price) || 0;
         const lineGross = qty * price;
         const discountVal = parseFloat(item.discount_value) || 0;
-        const lineDiscount = item.discount_type === "percentagem" ? lineGross * (discountVal / 100) : discountVal;
+        const lineDiscount =
+          item.discount_type === "percentagem" ? lineGross * (discountVal / 100) : discountVal;
 
         return {
           document_id: doc.id,
@@ -1020,7 +1070,9 @@ function NovaFacturaPage() {
       }
     },
     onError: (error: Error) => {
-      toast.error(error.message || (isEditing ? "Erro ao atualizar documento" : "Erro ao criar documento"));
+      toast.error(
+        error.message || (isEditing ? "Erro ao atualizar documento" : "Erro ao criar documento"),
+      );
     },
   });
 
@@ -1037,20 +1089,22 @@ function NovaFacturaPage() {
   }) => {
     if (!activeItemRowId) return;
     const prod = variant.products;
-    setItems(prevItems => prevItems.map(it => {
-      if (it.id === activeItemRowId) {
-        return {
-          ...it,
-          variant_id: variant.id,
-          type: prod?.type === "servico" ? "servico" : "produto",
-          description: prod?.name + (prod?.description ? ` - ${prod.description}` : ""),
-          unit: prod?.unit_of_measure || "un",
-          unit_price: variant.price?.toString() || "0",
-          quantity: prod?.default_quantity?.toString() || "1",
-        };
-      }
-      return it;
-    }));
+    setItems((prevItems) =>
+      prevItems.map((it) => {
+        if (it.id === activeItemRowId) {
+          return {
+            ...it,
+            variant_id: variant.id,
+            type: prod?.type === "servico" ? "servico" : "produto",
+            description: prod?.name + (prod?.description ? ` - ${prod.description}` : ""),
+            unit: prod?.unit_of_measure || "un",
+            unit_price: variant.price?.toString() || "0",
+            quantity: prod?.default_quantity?.toString() || "1",
+          };
+        }
+        return it;
+      }),
+    );
     setActiveItemRowId(null);
   };
 
@@ -1061,7 +1115,19 @@ function NovaFacturaPage() {
     setLastSavedStatus(undefined);
     setClientId("");
     setOcasionalClient({ name: "", nuit: "", email: "", phone: "", address: "" });
-    setItems([{ id: Math.random().toString(36).substring(7), type: "servico", variant_id: "custom", description: "", unit: "un", quantity: "1", unit_price: "0", discount_type: "percentagem", discount_value: "0" }]);
+    setItems([
+      {
+        id: Math.random().toString(36).substring(7),
+        type: "servico",
+        variant_id: "custom",
+        description: "",
+        unit: "un",
+        quantity: "1",
+        unit_price: "0",
+        discount_type: "percentagem",
+        discount_value: "0",
+      },
+    ]);
     setReferenceInvoice("");
     setReferenceDate("");
     setImportedDocNumber("");
@@ -1087,16 +1153,20 @@ function NovaFacturaPage() {
   return (
     <div className="pb-20">
       <Topbar
-        title={isEditing ? (isLockedEmittedDoc ? "Consultar / Retificar Documento" : "Editar Rascunho") : t("invoice_new.title")}
+        title={
+          isEditing
+            ? isLockedEmittedDoc
+              ? "Consultar / Retificar Documento"
+              : "Editar Rascunho"
+            : t("invoice_new.title")
+        }
         subtitle={isEditing ? `Documento ${nextDocNumber}` : t("invoice_new.subtitle")}
       />
 
       <div className="mx-auto w-full max-w-[1600px] p-4 sm:p-6">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-          
           {/* LEFT SIDE: FORM */}
           <div className="space-y-6">
-
             {/* Compliance Banner when opening an already-emitted/canceled doc via editId */}
             {isLockedEmittedDoc && editingDoc?.doc && (
               <div className="rounded-2xl border border-amber/40 bg-amber/10 p-4 sm:p-5 space-y-3">
@@ -1106,59 +1176,65 @@ function NovaFacturaPage() {
                   </div>
                   <div className="space-y-1">
                     <h3 className="text-sm font-bold text-foreground">
-                      Conformidade Fiscal (AT): Documento {editingDoc.doc.number} está {editingDoc.doc.status}
+                      Conformidade Fiscal (AT): Documento {editingDoc.doc.number} está{" "}
+                      {editingDoc.doc.status}
                     </h3>
                     <p className="text-xs text-muted-foreground leading-relaxed">
-                      Documentos já emitidos ou cancelados são finais e não podem ser alterados diretamente. Escolha uma das ações legais abaixo para retificar, receber pagamento, gerar uma nova versão ou baixar o PDF:
+                      Documentos já emitidos ou cancelados são finais e não podem ser alterados
+                      diretamente. Escolha uma das ações legais abaixo para retificar, receber
+                      pagamento, gerar uma nova versão ou baixar o PDF:
                     </p>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {(editingDoc.doc.type === "FT" || editingDoc.doc.type === "VD") && editingDoc.doc.status !== "cancelado" && (
-                    <>
+                  {(editingDoc.doc.type === "FT" || editingDoc.doc.type === "VD") &&
+                    editingDoc.doc.status !== "cancelado" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate({
+                              to: "/painel/facturacao/nova",
+                              search: { type: "NC", refId: editingDoc.doc.id },
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 border border-destructive/20 px-3.5 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive hover:text-white transition"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          Emitir Nota de Crédito (NC)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate({
+                              to: "/painel/facturacao/nova",
+                              search: { type: "ND", refId: editingDoc.doc.id },
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 border border-warning/30 px-3.5 py-1.5 text-xs font-semibold text-warning-foreground hover:bg-warning/25 transition"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          Emitir Nota de Débito (ND)
+                        </button>
+                      </>
+                    )}
+                  {editingDoc.doc.type === "FT" &&
+                    editingDoc.doc.status !== "cancelado" &&
+                    editingDoc.doc.status !== "pago" && (
                       <button
                         type="button"
                         onClick={() =>
                           navigate({
                             to: "/painel/facturacao/nova",
-                            search: { type: "NC", refId: editingDoc.doc.id },
+                            search: { type: "RC", refId: editingDoc.doc.id },
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 border border-destructive/20 px-3.5 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive hover:text-white transition"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 transition"
                       >
-                        <FileText className="h-3.5 w-3.5" />
-                        Emitir Nota de Crédito (NC)
+                        <Receipt className="h-3.5 w-3.5" />
+                        Emitir Recibo (RC)
                       </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigate({
-                            to: "/painel/facturacao/nova",
-                            search: { type: "ND", refId: editingDoc.doc.id },
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 border border-warning/30 px-3.5 py-1.5 text-xs font-semibold text-warning-foreground hover:bg-warning/25 transition"
-                      >
-                        <FileText className="h-3.5 w-3.5" />
-                        Emitir Nota de Débito (ND)
-                      </button>
-                    </>
-                  )}
-                  {editingDoc.doc.type === "FT" && editingDoc.doc.status !== "cancelado" && editingDoc.doc.status !== "pago" && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate({
-                          to: "/painel/facturacao/nova",
-                          search: { type: "RC", refId: editingDoc.doc.id },
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 transition"
-                    >
-                      <Receipt className="h-3.5 w-3.5" />
-                      Emitir Recibo (RC)
-                    </button>
-                  )}
+                    )}
                   {editingDoc.doc.type === "CT" && editingDoc.doc.status !== "cancelado" && (
                     <button
                       type="button"
@@ -1199,12 +1275,13 @@ function NovaFacturaPage() {
                 </div>
               </div>
             )}
-            
             {/* Header Options */}
             <div className="rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-soft space-y-6">
               <div className="grid grid-cols-1 gap-4 sm:gap-6 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("invoice_new.type_label")}</label>
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("invoice_new.type_label")}
+                  </label>
                   <select
                     value={docType}
                     onChange={(e) => setDocType(e.target.value as DocumentType)}
@@ -1220,9 +1297,11 @@ function NovaFacturaPage() {
                     <option value="GR">{t("invoice_new.type_gr")}</option>
                   </select>
                 </div>
-                
+
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("invoice_new.date_label")}</label>
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("invoice_new.date_label")}
+                  </label>
                   <input
                     type="date"
                     value={date}
@@ -1233,7 +1312,9 @@ function NovaFacturaPage() {
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("invoice_new.client_label")}</label>
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {t("invoice_new.client_label")}
+                </label>
                 <div className="flex gap-2 items-center w-full min-w-0">
                   <select
                     value={clientId}
@@ -1242,11 +1323,13 @@ function NovaFacturaPage() {
                   >
                     <option value="">{t("invoice_new.select_client")}</option>
                     <option value="ocasional">{t("invoice_new.manual_client")}</option>
-                    {clients.map(c => (
-                      <option key={c.id} value={c.id}>{c.name} {c.nuit ? `(NUIT: ${c.nuit})` : ''}</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} {c.nuit ? `(NUIT: ${c.nuit})` : ""}
+                      </option>
                     ))}
                   </select>
-                  <button 
+                  <button
                     type="button"
                     onClick={() => setIsClientModalOpen(true)}
                     className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary hover:bg-primary-soft/80 transition"
@@ -1258,24 +1341,67 @@ function NovaFacturaPage() {
                 {clientId === "ocasional" && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 bg-muted/20 p-4 rounded-xl border border-border/50">
                     <div>
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.client_name")}</label>
-                      <input type="text" value={ocasionalClient.name} onChange={e => setOcasionalClient({...ocasionalClient, name: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.client_name")}
+                      </label>
+                      <input
+                        type="text"
+                        value={ocasionalClient.name}
+                        onChange={(e) =>
+                          setOcasionalClient({ ...ocasionalClient, name: e.target.value })
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                     <div>
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.nuit")}</label>
-                      <input type="text" value={ocasionalClient.nuit} onChange={e => setOcasionalClient({...ocasionalClient, nuit: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.nuit")}
+                      </label>
+                      <input
+                        type="text"
+                        value={ocasionalClient.nuit}
+                        onChange={(e) =>
+                          setOcasionalClient({ ...ocasionalClient, nuit: e.target.value })
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                     <div>
                       <label className="text-xs text-muted-foreground">Telefone</label>
-                      <input type="text" value={ocasionalClient.phone} onChange={e => setOcasionalClient({...ocasionalClient, phone: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <input
+                        type="text"
+                        value={ocasionalClient.phone}
+                        onChange={(e) =>
+                          setOcasionalClient({ ...ocasionalClient, phone: e.target.value })
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                     <div>
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.email")}</label>
-                      <input type="email" value={ocasionalClient.email} onChange={e => setOcasionalClient({...ocasionalClient, email: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.email")}
+                      </label>
+                      <input
+                        type="email"
+                        value={ocasionalClient.email}
+                        onChange={(e) =>
+                          setOcasionalClient({ ...ocasionalClient, email: e.target.value })
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.address")}</label>
-                      <input type="text" value={ocasionalClient.address} onChange={e => setOcasionalClient({...ocasionalClient, address: e.target.value})} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.address")}
+                      </label>
+                      <input
+                        type="text"
+                        value={ocasionalClient.address}
+                        onChange={(e) =>
+                          setOcasionalClient({ ...ocasionalClient, address: e.target.value })
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                   </div>
                 )}
@@ -1285,17 +1411,21 @@ function NovaFacturaPage() {
               {isRefDoc && (
                 <div className="rounded-xl bg-muted/30 p-4 border border-border/50 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-xs font-bold uppercase text-foreground">{t("invoice_new.ref_doc")}</h4>
+                    <h4 className="text-xs font-bold uppercase text-foreground">
+                      {t("invoice_new.ref_doc")}
+                    </h4>
                     {isApplyingReference && (
                       <span className="inline-flex items-center gap-1.5 text-xs text-primary font-medium">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        A carregar dados da fatura...
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />A carregar dados da
+                        fatura...
                       </span>
                     )}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="sm:col-span-2">
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.orig_inv")}</label>
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.orig_inv")}
+                      </label>
                       <DocumentReferenceCombobox
                         companyId={company?.id}
                         allowedTypes={docType === "RC" ? ["FT", "VD"] : ["FT", "VD"]}
@@ -1304,11 +1434,15 @@ function NovaFacturaPage() {
                         showBalance={true}
                         disabled={isLockedEmittedDoc}
                         placeholder="Pesquisar por nº da fatura, nome do cliente ou NUIT..."
-                        onSelect={(doc, balance) => handleReferenceSelect(doc, balance, { asReference: true })}
+                        onSelect={(doc, balance) =>
+                          handleReferenceSelect(doc, balance, { asReference: true })
+                        }
                       />
                     </div>
                     <div>
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.inv_date")}</label>
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.inv_date")}
+                      </label>
                       <input
                         type="date"
                         value={referenceDate}
@@ -1319,7 +1453,9 @@ function NovaFacturaPage() {
                     </div>
                     {docType !== "RC" && (
                       <div className="sm:col-span-3">
-                        <label className="text-xs text-muted-foreground">{t("invoice_new.reason")}</label>
+                        <label className="text-xs text-muted-foreground">
+                          {t("invoice_new.reason")}
+                        </label>
                         <input
                           type="text"
                           placeholder={t("invoice_new.reason_placeholder")}
@@ -1365,13 +1501,15 @@ function NovaFacturaPage() {
                               onClick={fillRemainingBalanceLine}
                               className="rounded-full bg-primary-soft px-3 py-1 text-[11px] font-semibold text-primary hover:bg-primary-soft/80 transition"
                             >
-                              Preencher valor em falta ({MT(selectedInvoiceBalance.remainingAmount)})
+                              Preencher valor em falta ({MT(selectedInvoiceBalance.remainingAmount)}
+                              )
                             </button>
                           )}
                       </div>
                       {selectedInvoiceBalance.effectiveStatus === "pago" && (
                         <p className="text-[11px] text-amber-foreground font-medium">
-                          Nota: Esta fatura já consta como totalmente paga pelos recibos/créditos registados.
+                          Nota: Esta fatura já consta como totalmente paga pelos recibos/créditos
+                          registados.
                         </p>
                       )}
                     </div>
@@ -1390,8 +1528,7 @@ function NovaFacturaPage() {
                     </label>
                     {isApplyingReference && (
                       <span className="inline-flex items-center gap-1.5 text-xs text-primary font-medium">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        A importar linhas...
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />A importar linhas...
                       </span>
                     )}
                   </div>
@@ -1404,7 +1541,9 @@ function NovaFacturaPage() {
                           ? ["CT", "FT"]
                           : ["CT", "FT", "VD"]
                     }
-                    selectedNumber={isTransportDoc ? referenceInvoice || importedDocNumber : importedDocNumber}
+                    selectedNumber={
+                      isTransportDoc ? referenceInvoice || importedDocNumber : importedDocNumber
+                    }
                     showBalance={false}
                     placeholder="Pesquisar por nº do documento, cliente ou NUIT para preencher tudo..."
                     onSelect={(doc, balance) =>
@@ -1417,30 +1556,58 @@ function NovaFacturaPage() {
               {/* Conditional Fields: Transport */}
               {isTransportDoc && (
                 <div className="rounded-xl bg-muted/30 p-4 border border-border/50 space-y-4">
-                  <h4 className="text-xs font-bold uppercase text-foreground">{t("invoice_new.transport_details")}</h4>
+                  <h4 className="text-xs font-bold uppercase text-foreground">
+                    {t("invoice_new.transport_details")}
+                  </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.origin")}</label>
-                      <input type="text" value={origin} onChange={e => setOrigin(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.origin")}
+                      </label>
+                      <input
+                        type="text"
+                        value={origin}
+                        onChange={(e) => setOrigin(e.target.value)}
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                     <div>
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.dest")}</label>
-                      <input type="text" value={destination} onChange={e => setDestination(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.dest")}
+                      </label>
+                      <input
+                        type="text"
+                        value={destination}
+                        onChange={(e) => setDestination(e.target.value)}
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                     <div>
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.driver")}</label>
-                      <input type="text" value={driver} onChange={e => setDriver(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.driver")}
+                      </label>
+                      <input
+                        type="text"
+                        value={driver}
+                        onChange={(e) => setDriver(e.target.value)}
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                     <div>
-                      <label className="text-xs text-muted-foreground">{t("invoice_new.plate")}</label>
-                      <input type="text" value={vehiclePlate} onChange={e => setVehiclePlate(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none" />
+                      <label className="text-xs text-muted-foreground">
+                        {t("invoice_new.plate")}
+                      </label>
+                      <input
+                        type="text"
+                        value={vehiclePlate}
+                        onChange={(e) => setVehiclePlate(e.target.value)}
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                      />
                     </div>
                   </div>
                 </div>
               )}
-
             </div>
-
             {/* Line Items */}
             <div className="rounded-2xl border border-border bg-card shadow-soft overflow-hidden">
               <div className="bg-muted/30 px-4 sm:px-5 py-3 border-b border-border flex items-center justify-between">
@@ -1457,11 +1624,15 @@ function NovaFacturaPage() {
                   const price = parseFloat(item.unit_price) || 0;
                   const discVal = parseFloat(item.discount_value) || 0;
                   const gross = qty * price;
-                  const disc = item.discount_type === "percentagem" ? gross * (discVal / 100) : discVal;
+                  const disc =
+                    item.discount_type === "percentagem" ? gross * (discVal / 100) : discVal;
                   const lineTotal = Math.max(0, gross - disc);
 
                   return (
-                    <div key={item.id} className="rounded-xl border border-border/80 bg-muted/15 p-3.5 space-y-3 shadow-xs">
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-border/80 bg-muted/15 p-3.5 space-y-3 shadow-xs"
+                    >
                       {/* Top bar of item */}
                       <div className="flex items-center justify-between pb-2 border-b border-border/50">
                         <span className="text-xs font-bold text-foreground flex items-center gap-2">
@@ -1490,32 +1661,50 @@ function NovaFacturaPage() {
                         </label>
                         <div className="flex gap-1.5 items-center w-full min-w-0">
                           <select
-                            value={item.variant_id && item.variant_id !== "custom" ? item.variant_id : ""}
+                            value={
+                              item.variant_id && item.variant_id !== "custom" ? item.variant_id : ""
+                            }
                             onChange={(e) => {
                               const val = e.target.value;
                               if (!val) {
                                 updateItem(item.id, "variant_id", "custom");
                                 return;
                               }
-                              const matched = catalogItems.find(v => v.id === val);
+                              const matched = catalogItems.find((v) => v.id === val);
                               if (matched) {
-                                setItems(items.map(it => it.id === item.id ? {
-                                  ...it,
-                                  variant_id: matched.id,
-                                  type: matched.products?.type === "servico" ? "servico" : "produto",
-                                  description: matched.products?.name + (matched.products?.description ? ` - ${matched.products.description}` : ""),
-                                  unit: matched.products?.unit_of_measure || "un",
-                                  unit_price: matched.price?.toString() || "0",
-                                  quantity: matched.products?.default_quantity?.toString() || "1",
-                                } : it));
+                                setItems(
+                                  items.map((it) =>
+                                    it.id === item.id
+                                      ? {
+                                          ...it,
+                                          variant_id: matched.id,
+                                          type:
+                                            matched.products?.type === "servico"
+                                              ? "servico"
+                                              : "produto",
+                                          description:
+                                            matched.products?.name +
+                                            (matched.products?.description
+                                              ? ` - ${matched.products.description}`
+                                              : ""),
+                                          unit: matched.products?.unit_of_measure || "un",
+                                          unit_price: matched.price?.toString() || "0",
+                                          quantity:
+                                            matched.products?.default_quantity?.toString() || "1",
+                                        }
+                                      : it,
+                                  ),
+                                );
                               }
                             }}
                             className="h-10 flex-1 min-w-0 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none truncate"
                           >
                             <option value="">{t("invoice_new.select_product")}</option>
-                            {catalogItems.map(v => (
+                            {catalogItems.map((v) => (
                               <option key={v.id} value={v.id}>
-                                [{v.products?.type === "servico" ? "Serviço" : "Produto"}] {v.products?.name} - {MT(v.price)} ({v.products?.unit_of_measure || "un"})
+                                [{v.products?.type === "servico" ? "Serviço" : "Produto"}]{" "}
+                                {v.products?.name} - {MT(v.price)} (
+                                {v.products?.unit_of_measure || "un"})
                               </option>
                             ))}
                           </select>
@@ -1606,12 +1795,20 @@ function NovaFacturaPage() {
                                 step="0.01"
                                 placeholder="0"
                                 value={item.discount_value}
-                                onChange={(e) => updateItem(item.id, "discount_value", e.target.value)}
+                                onChange={(e) =>
+                                  updateItem(item.id, "discount_value", e.target.value)
+                                }
                                 className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs focus:border-primary focus:outline-none"
                               />
                               <select
                                 value={item.discount_type}
-                                onChange={(e) => updateItem(item.id, "discount_type", e.target.value as "percentagem" | "valor")}
+                                onChange={(e) =>
+                                  updateItem(
+                                    item.id,
+                                    "discount_type",
+                                    e.target.value as "percentagem" | "valor",
+                                  )
+                                }
                                 className="h-10 w-12 shrink-0 rounded-lg border border-border bg-muted/50 px-1 text-center text-xs focus:border-primary focus:outline-none"
                               >
                                 <option value="percentagem">%</option>
@@ -1625,7 +1822,9 @@ function NovaFacturaPage() {
                       {/* Subtotal da Linha */}
                       {!isTransportDoc && (
                         <div className="pt-2 flex justify-between items-center text-xs border-t border-border/40">
-                          <span className="text-muted-foreground font-medium">Subtotal da linha:</span>
+                          <span className="text-muted-foreground font-medium">
+                            Subtotal da linha:
+                          </span>
                           <span className="font-bold text-foreground text-sm">{MT(lineTotal)}</span>
                         </div>
                       )}
@@ -1646,57 +1845,94 @@ function NovaFacturaPage() {
               {/* Desktop View (>= 640px) */}
               <div className="hidden sm:block p-5 overflow-x-auto w-full">
                 <div className="min-w-[660px] space-y-4 pb-2">
-                  <div className={cn(
-                    "grid gap-2 px-1 pb-2 border-b border-border/50",
-                    isTransportDoc ? "grid-cols-[1fr_65px_80px_40px]" : "grid-cols-[1fr_65px_70px_100px_130px_40px]"
-                  )}>
-                    <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{t("invoice_new.item")}</div>
-                    <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider text-center">{t("invoice_new.unit")}</div>
-                    <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider text-center">{t("invoice_new.qty")}</div>
+                  <div
+                    className={cn(
+                      "grid gap-2 px-1 pb-2 border-b border-border/50",
+                      isTransportDoc
+                        ? "grid-cols-[1fr_65px_80px_40px]"
+                        : "grid-cols-[1fr_65px_70px_100px_130px_40px]",
+                    )}
+                  >
+                    <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                      {t("invoice_new.item")}
+                    </div>
+                    <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider text-center">
+                      {t("invoice_new.unit")}
+                    </div>
+                    <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider text-center">
+                      {t("invoice_new.qty")}
+                    </div>
                     {!isTransportDoc && (
                       <>
-                        <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider text-center">{t("invoice_new.unit_price")}</div>
-                        <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider text-center">{t("invoice_new.discount")}</div>
+                        <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider text-center">
+                          {t("invoice_new.unit_price")}
+                        </div>
+                        <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider text-center">
+                          {t("invoice_new.discount")}
+                        </div>
                       </>
                     )}
                     <div></div>
                   </div>
 
                   {items.map((item) => (
-                    <div key={item.id} className={cn(
-                      "grid gap-2 items-center",
-                      isTransportDoc ? "grid-cols-[1fr_65px_80px_40px]" : "grid-cols-[1fr_65px_70px_100px_130px_40px]"
-                    )}>
+                    <div
+                      key={item.id}
+                      className={cn(
+                        "grid gap-2 items-center",
+                        isTransportDoc
+                          ? "grid-cols-[1fr_65px_80px_40px]"
+                          : "grid-cols-[1fr_65px_70px_100px_130px_40px]",
+                      )}
+                    >
                       {/* Artigo / Serviço description & catalog selector */}
                       <div className="space-y-1.5 w-full min-w-0">
                         <div className="flex gap-1.5 items-center w-full min-w-0">
                           <select
-                            value={item.variant_id && item.variant_id !== "custom" ? item.variant_id : ""}
+                            value={
+                              item.variant_id && item.variant_id !== "custom" ? item.variant_id : ""
+                            }
                             onChange={(e) => {
                               const val = e.target.value;
                               if (!val) {
                                 updateItem(item.id, "variant_id", "custom");
                                 return;
                               }
-                              const matched = catalogItems.find(v => v.id === val);
+                              const matched = catalogItems.find((v) => v.id === val);
                               if (matched) {
-                                setItems(items.map(it => it.id === item.id ? {
-                                  ...it,
-                                  variant_id: matched.id,
-                                  type: matched.products?.type === "servico" ? "servico" : "produto",
-                                  description: matched.products?.name + (matched.products?.description ? ` - ${matched.products.description}` : ""),
-                                  unit: matched.products?.unit_of_measure || "un",
-                                  unit_price: matched.price?.toString() || "0",
-                                  quantity: matched.products?.default_quantity?.toString() || "1",
-                                } : it));
+                                setItems(
+                                  items.map((it) =>
+                                    it.id === item.id
+                                      ? {
+                                          ...it,
+                                          variant_id: matched.id,
+                                          type:
+                                            matched.products?.type === "servico"
+                                              ? "servico"
+                                              : "produto",
+                                          description:
+                                            matched.products?.name +
+                                            (matched.products?.description
+                                              ? ` - ${matched.products.description}`
+                                              : ""),
+                                          unit: matched.products?.unit_of_measure || "un",
+                                          unit_price: matched.price?.toString() || "0",
+                                          quantity:
+                                            matched.products?.default_quantity?.toString() || "1",
+                                        }
+                                      : it,
+                                  ),
+                                );
                               }
                             }}
                             className="h-9 flex-1 min-w-0 rounded-lg border border-border bg-muted/40 px-2.5 text-xs text-foreground focus:border-primary focus:outline-none truncate"
                           >
                             <option value="">{t("invoice_new.select_product")}</option>
-                            {catalogItems.map(v => (
+                            {catalogItems.map((v) => (
                               <option key={v.id} value={v.id}>
-                                [{v.products?.type === "servico" ? "Serviço" : "Produto"}] {v.products?.name} - {MT(v.price)} ({v.products?.unit_of_measure || "un"})
+                                [{v.products?.type === "servico" ? "Serviço" : "Produto"}]{" "}
+                                {v.products?.name} - {MT(v.price)} (
+                                {v.products?.unit_of_measure || "un"})
                               </option>
                             ))}
                           </select>
@@ -1766,12 +2002,20 @@ function NovaFacturaPage() {
                               step="0.01"
                               placeholder={t("invoice_new.discount")}
                               value={item.discount_value}
-                              onChange={(e) => updateItem(item.id, "discount_value", e.target.value)}
+                              onChange={(e) =>
+                                updateItem(item.id, "discount_value", e.target.value)
+                              }
                               className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                             />
                             <select
                               value={item.discount_type}
-                              onChange={(e) => updateItem(item.id, "discount_type", e.target.value as "percentagem" | "valor")}
+                              onChange={(e) =>
+                                updateItem(
+                                  item.id,
+                                  "discount_type",
+                                  e.target.value as "percentagem" | "valor",
+                                )
+                              }
                               className="h-10 w-12 shrink-0 rounded-lg border border-border bg-muted/50 px-1 text-center text-xs focus:border-primary focus:outline-none"
                             >
                               <option value="percentagem">%</option>
@@ -1804,17 +2048,16 @@ function NovaFacturaPage() {
                 </div>
               </div>
             </div>
-
-            {/* Totals */}      {/* Footer Totals & Actions */}
+            {/* Totals */} {/* Footer Totals & Actions */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                   {/* IVA Selection */}
                   <div className="space-y-2">
                     <label className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer">
-                      <input 
-                        type="checkbox" 
-                        checked={hasIva} 
+                      <input
+                        type="checkbox"
+                        checked={hasIva}
                         onChange={(e) => setHasIva(e.target.checked)}
                         disabled={isTransportDoc}
                         className="rounded border-gray-300 text-primary focus:ring-primary w-4 h-4"
@@ -1831,13 +2074,13 @@ function NovaFacturaPage() {
                       <option value={0}>0% (Isento)</option>
                     </select>
                   </div>
-                  
+
                   {/* ISPC Selection */}
                   <div className="space-y-2">
                     <label className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer">
-                      <input 
-                        type="checkbox" 
-                        checked={hasIspc} 
+                      <input
+                        type="checkbox"
+                        checked={hasIspc}
                         onChange={(e) => setHasIspc(e.target.checked)}
                         disabled={isTransportDoc || (docType !== "VD" && docType !== "CT")}
                         className="rounded border-gray-300 text-primary focus:ring-primary w-4 h-4"
@@ -1847,7 +2090,9 @@ function NovaFacturaPage() {
                     <select
                       value={ispcRate}
                       onChange={(e) => setIspcRate(Number(e.target.value))}
-                      disabled={!hasIspc || isTransportDoc || (docType !== "VD" && docType !== "CT")}
+                      disabled={
+                        !hasIspc || isTransportDoc || (docType !== "VD" && docType !== "CT")
+                      }
                       className="h-11 w-full rounded-xl border border-border bg-card px-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
                     >
                       <option value={3}>3%</option>
@@ -1856,12 +2101,14 @@ function NovaFacturaPage() {
                     </select>
                   </div>
                 </div>
-                
+
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("invoice_new.obs")}</label>
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("invoice_new.obs")}
+                  </label>
                   <textarea
                     value={observations}
-                    onChange={e => setObservations(e.target.value)}
+                    onChange={(e) => setObservations(e.target.value)}
                     placeholder={t("invoice_new.obs_placeholder")}
                     className="min-h-[100px] w-full rounded-xl border border-border bg-card p-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
@@ -1894,8 +2141,12 @@ function NovaFacturaPage() {
                       </div>
                     )}
                     <div className="border-t border-border pt-4 mt-2 flex justify-between">
-                      <span className="font-bold text-foreground">{t("invoice_new.total_to_pay")}</span>
-                      <span className="text-xl font-black text-primary">{MT(calculations.total)}</span>
+                      <span className="font-bold text-foreground">
+                        {t("invoice_new.total_to_pay")}
+                      </span>
+                      <span className="text-xl font-black text-primary">
+                        {MT(calculations.total)}
+                      </span>
                     </div>
                   </div>
                 ) : (
@@ -1920,7 +2171,11 @@ function NovaFacturaPage() {
                         onClick={() => handleExportCurrentPdf()}
                         className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-70"
                       >
-                        {isExportingNow ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                        {isExportingNow ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Download className="h-4 w-4" />
+                        )}
                         Baixar PDF
                       </button>
                     </div>
@@ -1933,7 +2188,11 @@ function NovaFacturaPage() {
                           disabled={saveDocument.isPending}
                           className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-border bg-background py-2.5 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-70"
                         >
-                          {saveDocument.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileEdit className="h-4 w-4" />}
+                          {saveDocument.isPending ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <FileEdit className="h-4 w-4" />
+                          )}
                           {isEditing ? "Guardar Rascunho" : "Rascunho"}
                         </button>
                         <button
@@ -1942,7 +2201,11 @@ function NovaFacturaPage() {
                           disabled={saveDocument.isPending}
                           className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-70"
                         >
-                          {saveDocument.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                          {saveDocument.isPending ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Save className="h-4 w-4" />
+                          )}
                           {isEditing ? "Emitir Documento" : t("invoice_new.issue")}
                         </button>
                       </div>
@@ -1958,86 +2221,88 @@ function NovaFacturaPage() {
                 </div>
               </div>
             </div>
-
           </div>
 
           {/* RIGHT SIDE: LIVE PREVIEW */}
-          <div 
+          <div
             ref={previewContainerRef}
             className="flex flex-col items-center lg:sticky lg:top-20 bg-muted/20 rounded-3xl border border-border min-h-[500px] lg:max-h-[calc(100vh-6rem)] overflow-y-auto overflow-x-hidden relative w-full"
           >
-              <div className="w-full sticky top-0 bg-card/95 backdrop-blur-md z-10 p-4 sm:p-5 pb-3 border-b border-border/60 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-foreground text-sm sm:text-base">{t("invoice_new.preview")}</h3>
-                    <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full font-semibold">{t("invoice_new.live")}</span>
-                  </div>
-                  <span className="text-xs text-muted-foreground font-medium hidden sm:inline">
-                    Alternar Modelo
+            <div className="w-full sticky top-0 bg-card/95 backdrop-blur-md z-10 p-4 sm:p-5 pb-3 border-b border-border/60 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <h3 className="font-bold text-foreground text-sm sm:text-base">
+                    {t("invoice_new.preview")}
+                  </h3>
+                  <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full font-semibold">
+                    {t("invoice_new.live")}
                   </span>
                 </div>
+                <span className="text-xs text-muted-foreground font-medium hidden sm:inline">
+                  Alternar Modelo
+                </span>
+              </div>
 
-                {/* Template Selector Pills */}
-                <InvoiceTemplateSelector
-                  selectedTemplate={selectedTemplate}
-                  onSelectTemplate={setSelectedTemplate}
-                  isPro={isPro}
+              {/* Template Selector Pills */}
+              <InvoiceTemplateSelector
+                selectedTemplate={selectedTemplate}
+                onSelectTemplate={setSelectedTemplate}
+                isPro={isPro}
+                primaryColor={company?.primary_color}
+              />
+
+              {/* Document Language Selector */}
+              <div className="flex items-center justify-between pt-1 border-t border-border/40">
+                <InvoiceLanguageSelector
+                  language={documentLanguage}
+                  onLanguageChange={setDocumentLanguage}
                   primaryColor={company?.primary_color}
                 />
+              </div>
+            </div>
 
-                {/* Document Language Selector */}
-                <div className="flex items-center justify-between pt-1 border-t border-border/40">
-                  <InvoiceLanguageSelector
+            {/* The Auto-Scaled Preview */}
+            <div className="flex w-full justify-center pb-8">
+              <div
+                style={{
+                  width: `${794 * previewScale}px`,
+                  height: `${1123 * previewScale}px`,
+                  position: "relative",
+                }}
+              >
+                <div
+                  style={{
+                    transform: `scale(${previewScale})`,
+                    transformOrigin: "top left",
+                    width: "794px",
+                    height: "1123px",
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                  }}
+                >
+                  <DocumentPreview
                     language={documentLanguage}
-                    onLanguageChange={setDocumentLanguage}
-                    primaryColor={company?.primary_color}
+                    template={selectedTemplate}
+                    company={company}
+                    client={clientId === "ocasional" ? ocasionalClient : selectedClient}
+                    documentData={documentData}
+                    items={items}
+                    calculations={calculations}
+                    hasIva={hasIva}
+                    ivaRate={ivaRate}
+                    hasIspc={hasIspc}
+                    ispcRate={ispcRate}
                   />
                 </div>
-             </div>
-             
-             {/* The Auto-Scaled Preview */}
-             <div className="flex w-full justify-center pb-8">
-               <div 
-                 style={{ 
-                   width: `${794 * previewScale}px`, 
-                   height: `${1123 * previewScale}px`,
-                   position: 'relative'
-                 }}
-               >
-                 <div 
-                   style={{ 
-                     transform: `scale(${previewScale})`,
-                     transformOrigin: 'top left',
-                     width: '794px',
-                     height: '1123px',
-                     position: 'absolute',
-                     top: 0,
-                     left: 0
-                   }}
-                 >
-                   <DocumentPreview 
-                      language={documentLanguage}
-                     template={selectedTemplate}
-                     company={company}
-                     client={clientId === "ocasional" ? ocasionalClient : selectedClient}
-                     documentData={documentData}
-                     items={items}
-                     calculations={calculations}
-                     hasIva={hasIva}
-                     ivaRate={ivaRate}
-                     hasIspc={hasIspc}
-                     ispcRate={ispcRate}
-                   />
-                 </div>
-               </div>
-             </div>
+              </div>
+            </div>
           </div>
-
         </div>
       </div>
 
       {/* NÓ DEDICADO DE EXPORTAÇÃO E IMPRESSÃO (NUNCA DISPLAY:NONE, ESCALA 1:1, SEM TRANSFORMS) */}
-      <div 
+      <div
         id="pdf-export-container"
         style={{
           position: "fixed",
@@ -2051,7 +2316,7 @@ function NovaFacturaPage() {
         }}
         aria-hidden="true"
       >
-        <DocumentPreview 
+        <DocumentPreview
           id="pdf-export-content"
           language={documentLanguage}
           template={selectedTemplate}
@@ -2071,10 +2336,10 @@ function NovaFacturaPage() {
       </div>
 
       {/* Modals */}
-      <ClientModal 
-        isOpen={isClientModalOpen} 
-        onClose={() => setIsClientModalOpen(false)} 
-        companyId={company?.id || ""} 
+      <ClientModal
+        isOpen={isClientModalOpen}
+        onClose={() => setIsClientModalOpen(false)}
+        companyId={company?.id || ""}
         onClientCreated={(id) => setClientId(id)}
       />
 
@@ -2098,13 +2363,22 @@ function NovaFacturaPage() {
         mode={lastSaveMode}
         onDownload={() => handleExportCurrentPdf()}
         onPrint={() => {
-          const exportElement = document.getElementById("pdf-export-content") || document.getElementById("pdf-content");
+          const exportElement =
+            document.getElementById("pdf-export-content") || document.getElementById("pdf-content");
           if (exportElement) {
             printInvoiceElement(exportElement as HTMLElement, lastGeneratedNumber || "Documento");
           }
         }}
         onEmail={handleSendEmailClick}
         isSendingEmail={isSendingEmail}
+        onSchedulePayment={
+          (docType === "FT" || docType === "CT") && lastSavedDocId
+            ? () => {
+                setIsSuccessModalOpen(false);
+                setIsScheduleModalOpen(true);
+              }
+            : undefined
+        }
         onContinueEditing={
           lastSaveMode !== "issued" && lastSavedDocId
             ? () => {
@@ -2129,6 +2403,30 @@ function NovaFacturaPage() {
         recipientName={getCurrentRecipientInfo().name}
         documentLabel={lastGeneratedNumber || documentData.number}
         isSending={isSendingEmail}
+      />
+
+      <PaymentScheduleModal
+        isOpen={isScheduleModalOpen}
+        onClose={() => {
+          setIsScheduleModalOpen(false);
+          navigate({ to: "/painel/pagamentos" });
+        }}
+        company={company || null}
+        prefill={{
+          direction: "receivable",
+          documentId: lastSavedDocId,
+          clientId: clientId && clientId !== "ocasional" ? clientId : null,
+          counterpartyName:
+            (clientId === "ocasional" ? ocasionalClient?.name : selectedClient?.name) || "",
+          counterpartyPhone:
+            (clientId === "ocasional" ? ocasionalClient?.phone : selectedClient?.phone) || "",
+          counterpartyEmail:
+            (clientId === "ocasional" ? ocasionalClient?.email : selectedClient?.email) || "",
+          title: `Cobrança ${lastGeneratedNumber || documentData.number}`,
+          category: "fatura",
+          totalAmount: Number(calculations.total.toFixed(2)),
+          firstDueDate: date,
+        }}
       />
     </div>
   );

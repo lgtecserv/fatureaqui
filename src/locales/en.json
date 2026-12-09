@@ -22,6 +22,7 @@
     "sidebar": {
       "dashboard": "Dashboard",
       "documents": "Documents",
+      "payments": "Payments & Schedule",
       "clients": "Clients",
       "products": "Items & Services",
       "contracts": "Contracts (AI)",

@@ -1,4 +1,15 @@
-import { CheckCircle2, FileText, Mail, PlusCircle, Printer, X, Pencil, ArrowLeft, Loader2 } from "lucide-react";
+import {
+  Calendar,
+  CheckCircle2,
+  FileText,
+  Mail,
+  PlusCircle,
+  Printer,
+  X,
+  Pencil,
+  ArrowLeft,
+  Loader2,
+} from "lucide-react";
 
 export type SuccessModalMode = "issued" | "draft_saved" | "draft_updated";
 
@@ -13,6 +24,7 @@ interface SuccessModalProps {
   onPrint?: () => void;
   onEmail?: () => void;
   isSendingEmail?: boolean;
+  onSchedulePayment?: () => void;
   onNew?: () => void;
   onContinueEditing?: () => void;
 }
@@ -28,6 +40,7 @@ export function SuccessModal({
   onPrint,
   onEmail,
   isSendingEmail = false,
+  onSchedulePayment,
   onNew,
   onContinueEditing,
 }: SuccessModalProps) {
@@ -77,7 +90,8 @@ export function SuccessModal({
             customMessage
           ) : (
             <>
-              {description} <strong className="text-foreground font-mono">{documentNumber}</strong> {suffix}
+              {description} <strong className="text-foreground font-mono">{documentNumber}</strong>{" "}
+              {suffix}
             </>
           )}
         </p>
@@ -110,7 +124,11 @@ export function SuccessModal({
               disabled={isSendingEmail}
               className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted transition disabled:opacity-60"
             >
-              {isSendingEmail ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+              {isSendingEmail ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Mail className="h-4 w-4" />
+              )}
               {isSendingEmail ? "Enviando por Email..." : "Enviar por Email"}
             </button>
           )}
@@ -122,6 +140,16 @@ export function SuccessModal({
               className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary-soft text-primary px-4 text-sm font-semibold hover:bg-primary-soft/80 transition"
             >
               <Pencil className="h-4 w-4" /> Continuar a Editar
+            </button>
+          )}
+
+          {!isDraft && onSchedulePayment && (
+            <button
+              type="button"
+              onClick={onSchedulePayment}
+              className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-primary/35 bg-primary-soft/40 px-4 text-sm font-bold text-primary hover:bg-primary-soft transition"
+            >
+              <Calendar className="h-4 w-4" /> Agendar Dias de Pagamento
             </button>
           )}
 

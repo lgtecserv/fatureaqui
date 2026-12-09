@@ -75,9 +75,7 @@ export function useNotifications() {
 
   const createNotification = useMutation({
     mutationFn: async (newNotification: Omit<Notification, "id" | "created_at" | "is_read">) => {
-      const { error } = await supabase
-        .from("notifications")
-        .insert([newNotification]);
+      const { error } = await supabase.from("notifications").insert([newNotification]);
 
       if (error) throw error;
     },
@@ -104,10 +102,7 @@ export function useNotifications() {
  * - Handles deep-link navigation when tapping Service Worker OS notifications
  * - Checks once per day for overdue invoices and expiring inventory batches (for companies)
  */
-export function useRealtimeNotificationEffects(
-  companyId?: string | null,
-  isAdmin = false,
-) {
+export function useRealtimeNotificationEffects(companyId?: string | null, isAdmin = false) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -132,14 +127,11 @@ export function useRealtimeNotificationEffects(
           if (!row?.id || seenRealtimeIds.current.has(row.id)) return;
           seenRealtimeIds.current.add(row.id);
 
-          queryClient.setQueryData<Notification[]>(
-            ["notifications", user.id],
-            (prev) => {
-              const list = prev || [];
-              if (list.some((n) => n.id === row.id)) return list;
-              return [row, ...list].slice(0, 50);
-            },
-          );
+          queryClient.setQueryData<Notification[]>(["notifications", user.id], (prev) => {
+            const list = prev || [];
+            if (list.some((n) => n.id === row.id)) return list;
+            return [row, ...list].slice(0, 50);
+          });
 
           pushForegroundNotificationBanner({
             id: row.id,
@@ -186,6 +178,8 @@ export function useRealtimeNotificationEffects(
 
     const runDigest = async () => {
       try {
+        await supabase.rpc("sync_company_payment_reminders");
+
         const soonDate = new Date();
         soonDate.setDate(soonDate.getDate() + 15);
         const soonStr = soonDate.toISOString().split("T")[0];
@@ -213,7 +207,8 @@ export function useRealtimeNotificationEffects(
           await supabase.from("notifications").insert({
             user_id: user.id,
             title: `${overdueCount} fatura(s) com vencimento ultrapassado`,
-            message: "Verifique os documentos pendentes de cobrança para enviar lembrete ao cliente.",
+            message:
+              "Verifique os documentos pendentes de cobrança para enviar lembrete ao cliente.",
             type: "warning",
             link: "/painel/facturacao",
             event_key: "daily_overdue_invoices",

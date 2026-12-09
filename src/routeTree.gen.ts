@@ -26,6 +26,7 @@ import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as PainelTransferenciasRouteImport } from './routes/painel.transferencias'
 import { Route as PainelSuporteRouteImport } from './routes/painel.suporte'
 import { Route as PainelProdutosRouteImport } from './routes/painel.produtos'
+import { Route as PainelPagamentosRouteImport } from './routes/painel.pagamentos'
 import { Route as PainelLotesRouteImport } from './routes/painel.lotes'
 import { Route as PainelFornecedoresRouteImport } from './routes/painel.fornecedores'
 import { Route as PainelDefinicoesRouteImport } from './routes/painel.definicoes'
@@ -131,6 +132,11 @@ const PainelSuporteRoute = PainelSuporteRouteImport.update({
 const PainelProdutosRoute = PainelProdutosRouteImport.update({
   id: '/produtos',
   path: '/produtos',
+  getParentRoute: () => PainelRoute,
+} as any)
+const PainelPagamentosRoute = PainelPagamentosRouteImport.update({
+  id: '/pagamentos',
+  path: '/pagamentos',
   getParentRoute: () => PainelRoute,
 } as any)
 const PainelLotesRoute = PainelLotesRouteImport.update({
@@ -271,6 +277,7 @@ export interface FileRoutesByFullPath {
   '/painel/definicoes': typeof PainelDefinicoesRoute
   '/painel/fornecedores': typeof PainelFornecedoresRoute
   '/painel/lotes': typeof PainelLotesRoute
+  '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
@@ -309,6 +316,7 @@ export interface FileRoutesByTo {
   '/painel/definicoes': typeof PainelDefinicoesRoute
   '/painel/fornecedores': typeof PainelFornecedoresRoute
   '/painel/lotes': typeof PainelLotesRoute
+  '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
@@ -350,6 +358,7 @@ export interface FileRoutesById {
   '/painel/definicoes': typeof PainelDefinicoesRoute
   '/painel/fornecedores': typeof PainelFornecedoresRoute
   '/painel/lotes': typeof PainelLotesRoute
+  '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
@@ -392,6 +401,7 @@ export interface FileRouteTypes {
     | '/painel/definicoes'
     | '/painel/fornecedores'
     | '/painel/lotes'
+    | '/painel/pagamentos'
     | '/painel/produtos'
     | '/painel/suporte'
     | '/painel/transferencias'
@@ -430,6 +440,7 @@ export interface FileRouteTypes {
     | '/painel/definicoes'
     | '/painel/fornecedores'
     | '/painel/lotes'
+    | '/painel/pagamentos'
     | '/painel/produtos'
     | '/painel/suporte'
     | '/painel/transferencias'
@@ -470,6 +481,7 @@ export interface FileRouteTypes {
     | '/painel/definicoes'
     | '/painel/fornecedores'
     | '/painel/lotes'
+    | '/painel/pagamentos'
     | '/painel/produtos'
     | '/painel/suporte'
     | '/painel/transferencias'
@@ -614,6 +626,13 @@ declare module '@tanstack/react-router' {
       path: '/produtos'
       fullPath: '/painel/produtos'
       preLoaderRoute: typeof PainelProdutosRouteImport
+      parentRoute: typeof PainelRoute
+    }
+    '/painel/pagamentos': {
+      id: '/painel/pagamentos'
+      path: '/pagamentos'
+      fullPath: '/painel/pagamentos'
+      preLoaderRoute: typeof PainelPagamentosRouteImport
       parentRoute: typeof PainelRoute
     }
     '/painel/lotes': {
@@ -803,6 +822,7 @@ interface PainelRouteChildren {
   PainelDefinicoesRoute: typeof PainelDefinicoesRoute
   PainelFornecedoresRoute: typeof PainelFornecedoresRoute
   PainelLotesRoute: typeof PainelLotesRoute
+  PainelPagamentosRoute: typeof PainelPagamentosRoute
   PainelProdutosRoute: typeof PainelProdutosRoute
   PainelSuporteRoute: typeof PainelSuporteRoute
   PainelTransferenciasRoute: typeof PainelTransferenciasRoute
@@ -822,6 +842,7 @@ const PainelRouteChildren: PainelRouteChildren = {
   PainelDefinicoesRoute: PainelDefinicoesRoute,
   PainelFornecedoresRoute: PainelFornecedoresRoute,
   PainelLotesRoute: PainelLotesRoute,
+  PainelPagamentosRoute: PainelPagamentosRoute,
   PainelProdutosRoute: PainelProdutosRoute,
   PainelSuporteRoute: PainelSuporteRoute,
   PainelTransferenciasRoute: PainelTransferenciasRoute,

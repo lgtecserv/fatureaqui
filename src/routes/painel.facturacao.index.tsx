@@ -16,6 +16,7 @@ import {
   Sparkles,
   TrendingUp,
   Clock,
+  Calendar,
   X,
 } from "lucide-react";
 import { Topbar } from "@/components/topbar";
@@ -34,6 +35,10 @@ import {
   toLocalIsoDate,
 } from "@/lib/utils/financialMetrics";
 import { toast } from "sonner";
+import {
+  PaymentScheduleModal,
+  type PaymentSchedulePrefill,
+} from "@/components/payment-schedule-modal";
 
 export const Route = createFileRoute("/painel/facturacao/")({
   component: FacturacaoPage,
@@ -52,11 +57,14 @@ const PAGE_SIZE = 20;
 
 function statusStyle(s: string) {
   const status = s.toLowerCase();
-  if (status === "pago") return "bg-primary-soft text-primary-soft-foreground border border-primary/20";
+  if (status === "pago")
+    return "bg-primary-soft text-primary-soft-foreground border border-primary/20";
   if (status === "parcial") return "bg-amber/20 text-amber-foreground border border-amber/40";
-  if (status === "pendente") return "bg-warning/15 text-warning-foreground border border-warning/30";
+  if (status === "pendente")
+    return "bg-warning/15 text-warning-foreground border border-warning/30";
   if (status === "rascunho") return "bg-muted text-foreground border border-dashed border-border";
-  if (status === "cancelado") return "bg-destructive/10 text-destructive border border-destructive/20";
+  if (status === "cancelado")
+    return "bg-destructive/10 text-destructive border border-destructive/20";
   return "bg-muted text-muted-foreground";
 }
 
@@ -113,6 +121,7 @@ function FacturacaoPage() {
   const [docToDelete, setDocToDelete] = useState<Document | null>(null);
   const [docToCancel, setDocToCancel] = useState<Document | null>(null);
   const [docToAction, setDocToAction] = useState<Document | null>(null);
+  const [schedulePrefill, setSchedulePrefill] = useState<PaymentSchedulePrefill | null>(null);
 
   const DOCUMENT_TYPES = [
     { id: "all", label: t("invoicing.types.all") },
@@ -130,7 +139,11 @@ function FacturacaoPage() {
     queryKey: ["company", user?.id],
     queryFn: async () => {
       if (!user) return null;
-      const { data } = await supabase.from("companies").select("*").eq("user_id", user.id).maybeSingle();
+      const { data } = await supabase
+        .from("companies")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
       return data as Company | null;
     },
     enabled: !!user,
@@ -275,7 +288,8 @@ function FacturacaoPage() {
               {MT(metrics.earnedMonth)}
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              Hoje: <strong className="text-foreground">{MT(metrics.earnedToday)}</strong> · Recibos (RC) + VD
+              Hoje: <strong className="text-foreground">{MT(metrics.earnedToday)}</strong> · Recibos
+              (RC) + VD
             </p>
           </div>
 
@@ -292,7 +306,8 @@ function FacturacaoPage() {
               {MT(metrics.invoicedMonth)}
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              {metrics.ftCountMonth} {metrics.ftCountMonth === 1 ? "fatura" : "faturas"} · não é ganho até recibo
+              {metrics.ftCountMonth} {metrics.ftCountMonth === 1 ? "fatura" : "faturas"} · não é
+              ganho até recibo
             </p>
           </div>
 
@@ -307,7 +322,8 @@ function FacturacaoPage() {
               {MT(metrics.pendingTotal)}
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              {metrics.pendingCount} {metrics.pendingCount === 1 ? "fatura aguarda recibo" : "faturas aguardam recibo"}
+              {metrics.pendingCount}{" "}
+              {metrics.pendingCount === 1 ? "fatura aguarda recibo" : "faturas aguardam recibo"}
             </p>
           </div>
 
@@ -325,9 +341,7 @@ function FacturacaoPage() {
             <div className="mt-2 text-lg font-extrabold tabular text-foreground sm:text-xl">
               {MT(metrics.canceledMonth)}
             </div>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              Total anulado no mês atual
-            </p>
+            <p className="mt-1 text-[11px] text-muted-foreground">Total anulado no mês atual</p>
           </div>
         </div>
 
@@ -451,7 +465,8 @@ function FacturacaoPage() {
                 ) : (
                   paginated.map((r, i) => {
                     const effectiveStatus = getEffectiveDocumentStatus(r, metrics);
-                    const ftBalance = r.type === "FT" ? metrics.invoiceBalancesById[r.id] : undefined;
+                    const ftBalance =
+                      r.type === "FT" ? metrics.invoiceBalancesById[r.id] : undefined;
                     const isDraft = r.status === "rascunho";
                     const isCanceled = r.status === "cancelado";
 
@@ -518,7 +533,10 @@ function FacturacaoPage() {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    navigate({ to: "/painel/facturacao/nova", search: { editId: r.id } })
+                                    navigate({
+                                      to: "/painel/facturacao/nova",
+                                      search: { editId: r.id },
+                                    })
                                   }
                                   className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-amber/15 hover:text-amber-foreground transition"
                                   title="Editar Rascunho"
@@ -554,20 +572,47 @@ function FacturacaoPage() {
                             ) : (
                               <>
                                 {r.type === "FT" && effectiveStatus !== "pago" && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      navigate({
-                                        to: "/painel/facturacao/nova",
-                                        search: { type: "RC", refId: r.id },
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition"
-                                    title="Emitir Recibo desta Fatura"
-                                  >
-                                    <Receipt className="h-3.5 w-3.5" />
-                                    <span className="hidden xl:inline">Recibo</span>
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSchedulePrefill({
+                                          direction: "receivable",
+                                          documentId: r.id,
+                                          counterpartyName: r.client_name,
+                                          counterpartyPhone: r.client_phone || "",
+                                          counterpartyEmail: r.client_email || "",
+                                          title: `Cobrança ${r.number}`,
+                                          category: "fatura",
+                                          totalAmount: Number(
+                                            (bal ? bal.remainingAmount : Number(r.total)).toFixed(
+                                              2,
+                                            ),
+                                          ),
+                                          firstDueDate: r.due_date || toLocalIsoDate(),
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-500 hover:text-white transition dark:text-amber-300"
+                                      title="Agendar dias de pagamento desta Fatura"
+                                    >
+                                      <Calendar className="h-3.5 w-3.5" />
+                                      <span className="hidden xl:inline">Agendar</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        navigate({
+                                          to: "/painel/facturacao/nova",
+                                          search: { type: "RC", refId: r.id },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition"
+                                      title="Emitir Recibo desta Fatura"
+                                    >
+                                      <Receipt className="h-3.5 w-3.5" />
+                                      <span className="hidden xl:inline">Recibo</span>
+                                    </button>
+                                  </>
                                 )}
 
                                 <button
@@ -646,7 +691,9 @@ function FacturacaoPage() {
                   Retificar ou Criar Nova Versão
                 </h3>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Documento <strong className="font-mono text-foreground">{docToAction.number}</strong> · {docToAction.client_name} ({MT(docToAction.total)})
+                  Documento{" "}
+                  <strong className="font-mono text-foreground">{docToAction.number}</strong> ·{" "}
+                  {docToAction.client_name} ({MT(docToAction.total)})
                 </p>
               </div>
               <button
@@ -659,7 +706,8 @@ function FacturacaoPage() {
             </div>
 
             <p className="text-xs text-muted-foreground leading-relaxed bg-muted/40 rounded-xl p-3 border border-border/60">
-              Pela conformidade fiscal (AT), documentos já emitidos não podem ser sobrescritos. Escolha a ação pretendida e todos os dados serão preenchidos automaticamente:
+              Pela conformidade fiscal (AT), documentos já emitidos não podem ser sobrescritos.
+              Escolha a ação pretendida e todos os dados serão preenchidos automaticamente:
             </p>
 
             <div className="space-y-2">
@@ -670,13 +718,18 @@ function FacturacaoPage() {
                     onClick={() => {
                       const id = docToAction.id;
                       setDocToAction(null);
-                      navigate({ to: "/painel/facturacao/nova", search: { type: "NC", refId: id } });
+                      navigate({
+                        to: "/painel/facturacao/nova",
+                        search: { type: "NC", refId: id },
+                      });
                     }}
                     className="w-full flex items-start gap-3 rounded-2xl border border-border bg-background p-3 text-left hover:border-destructive/40 hover:bg-destructive/5 transition"
                   >
                     <FileText className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
                     <div>
-                      <div className="text-sm font-bold text-foreground">Emitir Nota de Crédito (NC)</div>
+                      <div className="text-sm font-bold text-foreground">
+                        Emitir Nota de Crédito (NC)
+                      </div>
                       <div className="text-xs text-muted-foreground">
                         Anular total ou parcialmente valores desta fatura.
                       </div>
@@ -688,13 +741,18 @@ function FacturacaoPage() {
                     onClick={() => {
                       const id = docToAction.id;
                       setDocToAction(null);
-                      navigate({ to: "/painel/facturacao/nova", search: { type: "ND", refId: id } });
+                      navigate({
+                        to: "/painel/facturacao/nova",
+                        search: { type: "ND", refId: id },
+                      });
                     }}
                     className="w-full flex items-start gap-3 rounded-2xl border border-border bg-background p-3 text-left hover:border-warning/50 hover:bg-warning/10 transition"
                   >
                     <FileText className="h-5 w-5 text-warning-foreground shrink-0 mt-0.5" />
                     <div>
-                      <div className="text-sm font-bold text-foreground">Emitir Nota de Débito (ND)</div>
+                      <div className="text-sm font-bold text-foreground">
+                        Emitir Nota de Débito (ND)
+                      </div>
                       <div className="text-xs text-muted-foreground">
                         Aumentar ou acrescentar valores anteriormente faturados.
                       </div>
@@ -703,25 +761,29 @@ function FacturacaoPage() {
                 </>
               )}
 
-              {docToAction.type === "FT" && getEffectiveDocumentStatus(docToAction, metrics) !== "pago" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const id = docToAction.id;
-                    setDocToAction(null);
-                    navigate({ to: "/painel/facturacao/nova", search: { type: "RC", refId: id } });
-                  }}
-                  className="w-full flex items-start gap-3 rounded-2xl border border-primary/30 bg-primary-soft/40 p-3 text-left hover:bg-primary-soft transition"
-                >
-                  <Receipt className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-sm font-bold text-foreground">Emitir Recibo (RC)</div>
-                    <div className="text-xs text-muted-foreground">
-                      Registar pagamento recebido e atualizar o ganho real da empresa.
+              {docToAction.type === "FT" &&
+                getEffectiveDocumentStatus(docToAction, metrics) !== "pago" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = docToAction.id;
+                      setDocToAction(null);
+                      navigate({
+                        to: "/painel/facturacao/nova",
+                        search: { type: "RC", refId: id },
+                      });
+                    }}
+                    className="w-full flex items-start gap-3 rounded-2xl border border-primary/30 bg-primary-soft/40 p-3 text-left hover:bg-primary-soft transition"
+                  >
+                    <Receipt className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-sm font-bold text-foreground">Emitir Recibo (RC)</div>
+                      <div className="text-xs text-muted-foreground">
+                        Registar pagamento recebido e atualizar o ganho real da empresa.
+                      </div>
                     </div>
-                  </div>
-                </button>
-              )}
+                  </button>
+                )}
 
               {docToAction.type === "CT" && (
                 <>
@@ -730,13 +792,18 @@ function FacturacaoPage() {
                     onClick={() => {
                       const id = docToAction.id;
                       setDocToAction(null);
-                      navigate({ to: "/painel/facturacao/nova", search: { type: "FT", copyId: id } });
+                      navigate({
+                        to: "/painel/facturacao/nova",
+                        search: { type: "FT", copyId: id },
+                      });
                     }}
                     className="w-full flex items-start gap-3 rounded-2xl border border-primary/30 bg-primary-soft/40 p-3 text-left hover:bg-primary-soft transition"
                   >
                     <Sparkles className="h-5 w-5 text-primary shrink-0 mt-0.5" />
                     <div>
-                      <div className="text-sm font-bold text-foreground">Converter em Fatura (FT)</div>
+                      <div className="text-sm font-bold text-foreground">
+                        Converter em Fatura (FT)
+                      </div>
                       <div className="text-xs text-muted-foreground">
                         Gerar fatura com todos os artigos e cliente desta cotação.
                       </div>
@@ -748,13 +815,18 @@ function FacturacaoPage() {
                     onClick={() => {
                       const id = docToAction.id;
                       setDocToAction(null);
-                      navigate({ to: "/painel/facturacao/nova", search: { type: "VD", copyId: id } });
+                      navigate({
+                        to: "/painel/facturacao/nova",
+                        search: { type: "VD", copyId: id },
+                      });
                     }}
                     className="w-full flex items-start gap-3 rounded-2xl border border-border bg-background p-3 text-left hover:bg-muted transition"
                   >
                     <Sparkles className="h-5 w-5 text-amber-foreground shrink-0 mt-0.5" />
                     <div>
-                      <div className="text-sm font-bold text-foreground">Converter em Venda a Dinheiro (VD)</div>
+                      <div className="text-sm font-bold text-foreground">
+                        Converter em Venda a Dinheiro (VD)
+                      </div>
                       <div className="text-xs text-muted-foreground">
                         Gerar venda a pronto pagamento a partir desta cotação.
                       </div>
@@ -775,7 +847,9 @@ function FacturacaoPage() {
               >
                 <Copy className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
                 <div>
-                  <div className="text-sm font-bold text-foreground">Nova Versão (Duplicar {docToAction.type})</div>
+                  <div className="text-sm font-bold text-foreground">
+                    Nova Versão (Duplicar {docToAction.type})
+                  </div>
                   <div className="text-xs text-muted-foreground">
                     Abrir um novo rascunho/documento pré-preenchido para editar e baixar PDF.
                   </div>
@@ -804,7 +878,8 @@ function FacturacaoPage() {
 
             <p className="text-sm text-foreground">
               Tem certeza de que deseja anular o documento{" "}
-              <strong className="font-mono text-primary">{docToCancel.number}</strong> ({docToCancel.client_name} · {MT(docToCancel.total)})?
+              <strong className="font-mono text-primary">{docToCancel.number}</strong> (
+              {docToCancel.client_name} · {MT(docToCancel.total)})?
             </p>
 
             <div className="flex justify-end gap-3 pt-3 border-t border-border">
@@ -850,7 +925,8 @@ function FacturacaoPage() {
 
             <p className="text-sm text-foreground">
               Tem certeza de que deseja apagar permanentemente o rascunho{" "}
-              <strong className="font-mono text-primary">{docToDelete.number}</strong> ({docToDelete.client_name})?
+              <strong className="font-mono text-primary">{docToDelete.number}</strong> (
+              {docToDelete.client_name})?
             </p>
 
             <div className="flex justify-end gap-3 pt-3 border-t border-border">
@@ -868,13 +944,24 @@ function FacturacaoPage() {
                 disabled={deleteDocumentMutation.isPending}
                 className="inline-flex items-center gap-1.5 rounded-full bg-destructive px-5 py-2 text-xs font-semibold text-white hover:bg-destructive/90 transition disabled:opacity-50"
               >
-                {deleteDocumentMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                {deleteDocumentMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Trash2 className="h-4 w-4" />
+                )}
                 <span>Confirmar e Apagar</span>
               </button>
             </div>
           </div>
         </div>
       )}
+
+      <PaymentScheduleModal
+        isOpen={Boolean(schedulePrefill)}
+        onClose={() => setSchedulePrefill(null)}
+        company={company || null}
+        prefill={schedulePrefill}
+      />
     </>
   );
 }

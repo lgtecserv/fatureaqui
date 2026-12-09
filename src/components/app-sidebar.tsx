@@ -16,6 +16,7 @@ import {
   ShoppingCart,
   Boxes,
   ArrowRightLeft,
+  CalendarClock,
   FileSignature,
   type LucideIcon,
 } from "lucide-react";
@@ -43,19 +44,67 @@ interface SidebarNavItem {
 }
 
 const mainItems: SidebarNavItem[] = [
-  { translationKey: "sidebar.dashboard", title: "Dashboard", url: "/painel", icon: LayoutDashboard },
-  { translationKey: "sidebar.documents", title: "Documentos", url: "/painel/facturacao", icon: FileText },
+  {
+    translationKey: "sidebar.dashboard",
+    title: "Dashboard",
+    url: "/painel",
+    icon: LayoutDashboard,
+  },
+  {
+    translationKey: "sidebar.documents",
+    title: "Documentos",
+    url: "/painel/facturacao",
+    icon: FileText,
+  },
+  {
+    translationKey: "sidebar.payments",
+    title: "Pagamentos & Agenda",
+    url: "/painel/pagamentos",
+    icon: CalendarClock,
+  },
   { translationKey: "sidebar.clients", title: "Clientes", url: "/painel/clientes", icon: Users },
-  { translationKey: "sidebar.products", title: "Artigos & Serviços", url: "/painel/produtos", icon: Package },
-  { translationKey: "sidebar.contracts", title: "Contratos (IA)", url: "/painel/contratos", icon: FileSignature, requiresPro: true },
-  { translationKey: "sidebar.community", title: "Comunidade", url: "/painel/comunidade", icon: Users },
+  {
+    translationKey: "sidebar.products",
+    title: "Artigos & Serviços",
+    url: "/painel/produtos",
+    icon: Package,
+  },
+  {
+    translationKey: "sidebar.contracts",
+    title: "Contratos (IA)",
+    url: "/painel/contratos",
+    icon: FileSignature,
+    requiresPro: true,
+  },
+  {
+    translationKey: "sidebar.community",
+    title: "Comunidade",
+    url: "/painel/comunidade",
+    icon: Users,
+  },
 ];
 
 const bottomItems: SidebarNavItem[] = [
-  { translationKey: "sidebar.subscription", title: "Assinatura", url: "/painel/assinatura", icon: CreditCard },
-  { translationKey: "sidebar.api", title: "API e Integrações", url: "/painel/api", icon: Code, requiresPro: true },
+  {
+    translationKey: "sidebar.subscription",
+    title: "Assinatura",
+    url: "/painel/assinatura",
+    icon: CreditCard,
+  },
+  {
+    translationKey: "sidebar.api",
+    title: "API e Integrações",
+    url: "/painel/api",
+    icon: Code,
+    requiresPro: true,
+  },
   { translationKey: "sidebar.support", title: "Suporte", url: "/painel/suporte", icon: LifeBuoy },
-  { translationKey: "sidebar.settings", title: "Definições", url: "/painel/definicoes", icon: Settings },
+  {
+    translationKey: "sidebar.settings",
+    title: "Definições",
+    url: "/painel/definicoes",
+    icon: Settings,
+  },
 ];
 
 import { useTranslation } from "react-i18next";
@@ -68,6 +117,11 @@ import { supabase } from "@/lib/supabase";
 import { useOnboarding } from "@/hooks/use-onboarding";
 import { Download } from "lucide-react";
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
 export function AppSidebar() {
   const { t } = useTranslation();
   const currentPath = useRouterState({
@@ -75,22 +129,22 @@ export function AppSidebar() {
   });
   const { user, signOut } = useAuth();
   const { data: onboarding } = useOnboarding();
-  
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
-    const handleBeforeInstallPrompt = (e: any) => {
+    const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e);
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
   }, []);
 
   const handleInstallClick = () => {
     if (deferredPrompt) {
       deferredPrompt.prompt();
-      deferredPrompt.userChoice.then((choiceResult: any) => {
+      deferredPrompt.userChoice.then(() => {
         setDeferredPrompt(null);
       });
     }
@@ -110,7 +164,11 @@ export function AppSidebar() {
     queryKey: ["subscription", user?.id],
     queryFn: async () => {
       if (!user) return null;
-      const { data } = await supabase.from("subscriptions").select("*").eq("user_id", user.id).maybeSingle();
+      const { data } = await supabase
+        .from("subscriptions")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
       return data;
     },
     enabled: !!user,
@@ -121,7 +179,7 @@ export function AppSidebar() {
     queryFn: async () => {
       const { data } = await supabase.from("system_settings").select("*").limit(1).single();
       return data;
-    }
+    },
   });
 
   const now = new Date();
@@ -132,12 +190,17 @@ export function AppSidebar() {
   }
 
   const validUntil = subscription?.valid_until ? new Date(subscription.valid_until) : null;
-  const isProActive = (subscription?.status === "ativo" || subscription?.status === "active") && validUntil && now <= validUntil;
+  const isProActive =
+    (subscription?.status === "ativo" || subscription?.status === "active") &&
+    validUntil &&
+    now <= validUntil;
   const isPending = subscription?.status === "pendente";
-  
-  const isExpired = isProActive ? false : (now > trialExpiration);
+
+  const isExpired = isProActive ? false : now > trialExpiration;
   const expirationDate = isProActive ? validUntil : trialExpiration;
-  const daysLeft = expirationDate ? Math.ceil((expirationDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)) : 0;
+  const daysLeft = expirationDate
+    ? Math.ceil((expirationDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+    : 0;
 
   const isActive = (path: string) =>
     path === "/painel" ? currentPath === path : currentPath.startsWith(path);
@@ -148,9 +211,9 @@ export function AppSidebar() {
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader className="border-b border-sidebar-border">
         <div className="flex items-center justify-start px-2 py-4 group-data-[collapsible=icon]:justify-center">
-          <img 
-            src={company?.logo_url || "/logo.png"} 
-            alt={company?.name || "Logo"} 
+          <img
+            src={company?.logo_url || "/logo.png"}
+            alt={company?.name || "Logo"}
             className="max-h-10 w-auto max-w-full object-contain group-data-[collapsible=icon]:w-8 group-data-[collapsible=icon]:object-cover"
           />
         </div>
@@ -171,7 +234,7 @@ export function AppSidebar() {
                     tooltip={item.title}
                     className="h-10 rounded-lg data-[active=true]:bg-primary-soft data-[active=true]:text-primary-soft-foreground data-[active=true]:font-semibold"
                   >
-                    <Link 
+                    <Link
                       to={item.isBeta ? currentPath : item.url}
                       onClick={(e) => {
                         if (item.isBeta) {
@@ -253,15 +316,24 @@ export function AppSidebar() {
       <SidebarFooter className="border-t border-sidebar-border p-3">
         <div className="flex items-center gap-2.5 group-data-[collapsible=icon]:hidden">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-sm font-bold text-primary-soft-foreground">
-            {user?.user_metadata?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "U"}
+            {user?.user_metadata?.full_name?.[0]?.toUpperCase() ||
+              user?.email?.[0]?.toUpperCase() ||
+              "U"}
           </div>
           <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-semibold text-foreground">{user?.user_metadata?.full_name || company?.name || "Utilizador"}</span>
+            <span className="truncate text-sm font-semibold text-foreground">
+              {user?.user_metadata?.full_name || company?.name || "Utilizador"}
+            </span>
             <span className="truncate text-xs text-muted-foreground">
-              {isProActive ? t("sidebar.pro_plan", { days: daysLeft }) : 
-               isPending ? t("sidebar.pending") : 
-               isExpired ? <span className="text-red-500 font-medium">{t("sidebar.expired")}</span> :
-               t("sidebar.free_plan", { days: daysLeft })}
+              {isProActive ? (
+                t("sidebar.pro_plan", { days: daysLeft })
+              ) : isPending ? (
+                t("sidebar.pending")
+              ) : isExpired ? (
+                <span className="text-red-500 font-medium">{t("sidebar.expired")}</span>
+              ) : (
+                t("sidebar.free_plan", { days: daysLeft })
+              )}
             </span>
           </div>
           <LanguageSwitcher />

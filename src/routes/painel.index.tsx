@@ -9,6 +9,7 @@ import {
   ArrowUpRight,
   ShieldCheck,
   CircleDot,
+  CalendarClock,
   Loader2,
 } from "lucide-react";
 import {
@@ -26,7 +27,13 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
-import type { Company, Document } from "@/types";
+import type { Company, Document, PaymentSchedule } from "@/types";
+import {
+  SCHEDULE_PAYMENT_METHODS,
+  formatDatePt,
+  getDaysUntilDue,
+  getEffectiveScheduleStatus,
+} from "@/lib/payment-schedules";
 import { useTranslation } from "react-i18next";
 import {
   buildFinancialChartSeries,
@@ -44,11 +51,14 @@ export const Route = createFileRoute("/painel/")({
 
 function statusStyle(s: string) {
   const status = s.toLowerCase();
-  if (status === "pago") return "bg-primary-soft text-primary-soft-foreground border border-primary/20";
+  if (status === "pago")
+    return "bg-primary-soft text-primary-soft-foreground border border-primary/20";
   if (status === "parcial") return "bg-amber/20 text-amber-foreground border border-amber/40";
-  if (status === "pendente") return "bg-warning/15 text-warning-foreground border border-warning/30";
+  if (status === "pendente")
+    return "bg-warning/15 text-warning-foreground border border-warning/30";
   if (status === "rascunho") return "bg-muted text-foreground border border-dashed border-border";
-  if (status === "cancelado") return "bg-destructive/10 text-destructive border border-destructive/20";
+  if (status === "cancelado")
+    return "bg-destructive/10 text-destructive border border-destructive/20";
   return "bg-muted text-muted-foreground";
 }
 
@@ -102,6 +112,24 @@ function DashboardPage() {
 
       if (error) throw error;
       return data as Document[];
+    },
+    enabled: !!company,
+  });
+
+  const { data: upcomingSchedules = [] } = useQuery({
+    queryKey: ["payment_schedules", "dashboard", company?.id],
+    queryFn: async () => {
+      if (!company) return [];
+      const { data, error } = await supabase
+        .from("payment_schedules")
+        .select("*")
+        .eq("company_id", company.id)
+        .in("status", ["pending", "overdue"])
+        .order("due_date", { ascending: true })
+        .limit(4);
+
+      if (error) return [];
+      return (data || []) as PaymentSchedule[];
     },
     enabled: !!company,
   });
@@ -224,7 +252,11 @@ function DashboardPage() {
                 </div>
               </div>
               <div className="mt-3 text-2xl font-extrabold tracking-tight text-foreground tabular">
-                {isLoading ? <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /> : k.value}
+                {isLoading ? (
+                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                ) : (
+                  k.value
+                )}
               </div>
               {!isLoading && (
                 <div className="mt-2 space-y-1">
@@ -375,7 +407,9 @@ function DashboardPage() {
         <div className="rounded-2xl border border-border bg-card shadow-soft">
           <div className="flex items-center justify-between border-b border-border p-5">
             <div>
-              <h3 className="text-base font-bold text-foreground">{t("dashboard.latest_invoices")}</h3>
+              <h3 className="text-base font-bold text-foreground">
+                {t("dashboard.latest_invoices")}
+              </h3>
               <p className="text-xs text-muted-foreground">{t("dashboard.latest_invoices_sub")}</p>
             </div>
             <Link
@@ -448,6 +482,97 @@ function DashboardPage() {
               </tbody>
             </table>
           </div>
+        </div>
+
+        {/* Próximos Pagamentos & Cobranças Agendadas */}
+        <div className="rounded-2xl border border-border bg-card shadow-soft">
+          <div className="flex items-center justify-between border-b border-border p-5">
+            <div className="flex items-center gap-2.5">
+              <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary-soft text-primary">
+                <CalendarClock className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-foreground">Agenda de Pagamentos</h3>
+                <p className="text-xs text-muted-foreground">
+                  Próximas datas de recebimento e pagamentos agendados com alertas
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/painel/pagamentos"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+            >
+              Gerir Agenda <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          {upcomingSchedules.length === 0 ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">
+              Nenhum pagamento agendado ainda.{" "}
+              <Link to="/painel/pagamentos" className="font-bold text-primary hover:underline">
+                Registar datas de pagamento →
+              </Link>
+            </div>
+          ) : (
+            <div className="divide-y divide-border">
+              {upcomingSchedules.map((sch) => {
+                const eff = getEffectiveScheduleStatus(sch);
+                const diff = getDaysUntilDue(sch.due_date);
+                return (
+                  <Link
+                    key={sch.id}
+                    to="/painel/pagamentos"
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-muted/40 transition"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            sch.direction === "receivable"
+                              ? "bg-primary-soft text-primary"
+                              : "bg-amber-500/15 text-amber-700"
+                          }`}
+                        >
+                          {sch.direction === "receivable" ? "Receber" : "Pagar"}
+                        </span>
+                        <span className="text-sm font-bold text-foreground truncate">
+                          {sch.counterparty_name}
+                        </span>
+                        <span className="text-xs text-muted-foreground truncate hidden sm:inline">
+                          · {sch.title}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        {formatDatePt(sch.due_date)} ·{" "}
+                        {SCHEDULE_PAYMENT_METHODS[sch.payment_method]}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-sm font-extrabold tabular text-foreground">
+                        {MT(sch.amount)}
+                      </div>
+                      <div
+                        className={`text-[11px] font-bold ${
+                          eff === "overdue"
+                            ? "text-destructive"
+                            : diff === 0
+                              ? "text-amber-600"
+                              : "text-primary"
+                        }`}
+                      >
+                        {eff === "overdue"
+                          ? `Atrasado ${Math.abs(diff)}d`
+                          : diff === 0
+                            ? "Vence hoje!"
+                            : diff === 1
+                              ? "Amanhã"
+                              : `Em ${diff} dias`}
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
