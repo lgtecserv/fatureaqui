@@ -1,4 +1,5 @@
 import type jsPDF from "jspdf";
+import { saveJsPdfDownload } from "@/lib/native-download";
 import type {
   Company,
   DocumentItemFormState,
@@ -965,9 +966,7 @@ export async function exportDocumentDataToVectorPdf(
     /\//g,
     "-"
   );
-  const cleanName = rawName.toLowerCase().endsWith(".pdf") ? rawName : `${rawName}.pdf`;
-  pdf.save(cleanName);
-  return true;
+  return saveJsPdfDownload(pdf, rawName);
 }
 
 export async function generateDocumentDataPdfBase64(

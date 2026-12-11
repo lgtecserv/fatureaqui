@@ -15,11 +15,11 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
 
   return (
     <header className="sticky top-0 z-20 border-b border-border bg-background/80 backdrop-blur-md">
-      <div className="flex h-16 items-center gap-3 px-4 sm:px-6">
-        <SidebarTrigger className="text-muted-foreground hover:text-foreground" />
+      <div className="flex h-16 items-center gap-2 px-3 sm:gap-3 sm:px-6">
+        <SidebarTrigger className="shrink-0 text-muted-foreground hover:text-foreground" />
         <div className="hidden h-6 w-px bg-border sm:block" />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-extrabold tracking-tight text-foreground sm:text-lg">
+          <h1 className="truncate text-sm font-extrabold tracking-tight text-foreground sm:text-lg">
             {title}
           </h1>
           {subtitle && (
@@ -40,12 +40,12 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
             <HelpCircle className="h-4 w-4" />
           </button>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <NotificationsMenu />
           <LanguageSwitcher />
         </div>
 
-        {actions && <div className="flex items-center gap-2">{actions}</div>}
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
     </header>
   );

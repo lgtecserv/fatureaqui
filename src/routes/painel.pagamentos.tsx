@@ -28,6 +28,14 @@ import { MT } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
 import { toLocalIsoDate } from "@/lib/utils/financialMetrics";
+import { PeriodFilterBar } from "@/components/period-filter-bar";
+import {
+  computePeriodRange,
+  createInitialPeriodFilter,
+  isIsoDateInBounds,
+  type PeriodFilterState,
+} from "@/lib/period-filter";
+import { getPushServerHealth } from "@/lib/push-notifications";
 import {
   PaymentScheduleModal,
   type PaymentSchedulePrefill,
@@ -73,6 +81,9 @@ function PagamentosAgendaPage() {
 
   const [activeTab, setActiveTab] = useState<ViewTab>("agenda");
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>("all");
+  const [periodFilter, setPeriodFilter] = useState<PeriodFilterState>(() =>
+    createInitialPeriodFilter("all"),
+  );
   const [searchQuery, setSearchQuery] = useState("");
 
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -139,6 +150,8 @@ function PagamentosAgendaPage() {
     };
   }, [company?.id, queryClient]);
 
+  const periodRange = useMemo(() => computePeriodRange(periodFilter), [periodFilter]);
+
   const enriched = useMemo(() => {
     const today = new Date();
     return schedules.map((item) => {
@@ -147,6 +160,15 @@ function PagamentosAgendaPage() {
       return { item, effectiveStatus, daysUntil };
     });
   }, [schedules]);
+
+  const periodScopedEnriched = useMemo(() => {
+    if (!periodRange.isFiltered) return enriched;
+    return enriched.filter(({ item, effectiveStatus }) => {
+      const targetDate =
+        effectiveStatus === "paid" && item.paid_date ? item.paid_date : item.due_date;
+      return isIsoDateInBounds(targetDate, periodRange.startIso, periodRange.endIso);
+    });
+  }, [enriched, periodRange]);
 
   const kpis = useMemo(() => {
     let receivableTotal = 0;
@@ -158,7 +180,7 @@ function PagamentosAgendaPage() {
     let overdueTotal = 0;
     let overdueCount = 0;
 
-    for (const { item, effectiveStatus, daysUntil } of enriched) {
+    for (const { item, effectiveStatus, daysUntil } of periodScopedEnriched) {
       if (effectiveStatus === "paid" || effectiveStatus === "cancelled") continue;
       const amt = Number(item.amount) || 0;
 
@@ -191,11 +213,11 @@ function PagamentosAgendaPage() {
       overdueTotal,
       overdueCount,
     };
-  }, [enriched]);
+  }, [periodScopedEnriched]);
 
   const filteredList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return enriched.filter(({ item, effectiveStatus }) => {
+    return periodScopedEnriched.filter(({ item, effectiveStatus }) => {
       if (activeTab === "paid") {
         if (effectiveStatus !== "paid" && effectiveStatus !== "cancelled") return false;
       } else {
@@ -223,7 +245,7 @@ function PagamentosAgendaPage() {
 
       return true;
     });
-  }, [enriched, activeTab, directionFilter, searchQuery]);
+  }, [periodScopedEnriched, activeTab, directionFilter, searchQuery]);
 
   // Calendar grid computation
   const calendarDays = useMemo(() => {
@@ -298,14 +320,24 @@ function PagamentosAgendaPage() {
   const handleSyncRemindersNow = async () => {
     setSyncingReminders(true);
     try {
-      const { data, error } = await supabase.rpc("sync_company_payment_reminders");
-      if (error) throw error;
-      const sentCount = Number(data) || 0;
+      const [rpcRes, serverHealth] = await Promise.all([
+        supabase.rpc("sync_company_payment_reminders"),
+        getPushServerHealth(),
+      ]);
+      if (rpcRes.error) throw rpcRes.error;
+      const sentCount = Number(rpcRes.data) || 0;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["payment_schedules"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
       ]);
-      if (sentCount > 0) {
+      if (serverHealth && !serverHealth.fcmConfigured) {
+        toast.warning(
+          sentCount > 0
+            ? `${sentCount} alerta(s) criado(s) na app, mas o servidor Firebase (FCM) não tem chave privada configurada — pushes Android fora da app estão bloqueados.`
+            : "Servidor Push Android (FIREBASE_SERVICE_ACCOUNT_JSON) por configurar no Supabase — apenas alertas internos funcionam.",
+          { duration: 7000 },
+        );
+      } else if (sentCount > 0) {
         toast.success(`${sentCount} lembrete(s) enviado(s) com notificação Push!`);
       } else {
         toast.info("Agenda verificada: não há novos lembretes pendentes de envio hoje.");
@@ -385,8 +417,8 @@ function PagamentosAgendaPage() {
         }`}
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1.5 min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="space-y-2 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                   isReceivable
@@ -394,7 +426,11 @@ function PagamentosAgendaPage() {
                     : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                 }`}
               >
-                {isReceivable ? <Wallet className="h-3 w-3" /> : <CreditCard className="h-3 w-3" />}
+                {isReceivable ? (
+                  <Wallet className="h-3 w-3 shrink-0" />
+                ) : (
+                  <CreditCard className="h-3 w-3 shrink-0" />
+                )}
                 {isReceivable ? "A Receber" : "A Pagar"}
               </span>
 
@@ -408,7 +444,8 @@ function PagamentosAgendaPage() {
 
               {item.is_recurring && item.recurrence_interval && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
-                  <Repeat className="h-3 w-3" /> {RECURRENCE_LABELS[item.recurrence_interval]}
+                  <Repeat className="h-3 w-3 shrink-0" />{" "}
+                  {RECURRENCE_LABELS[item.recurrence_interval]}
                 </span>
               )}
 
@@ -417,13 +454,13 @@ function PagamentosAgendaPage() {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              <h3 className="text-sm sm:text-base font-bold text-foreground truncate">
+            <div className="space-y-0.5">
+              <h3 className="text-sm sm:text-base font-bold text-foreground break-words leading-snug">
                 {item.counterparty_name}
               </h3>
-              <span className="text-xs sm:text-sm text-muted-foreground truncate">
-                · {item.title}
-              </span>
+              <p className="text-xs sm:text-sm text-muted-foreground break-words leading-snug">
+                {item.title}
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -440,20 +477,20 @@ function PagamentosAgendaPage() {
               </span>
               {isActive && reminderLabels.length > 0 && (
                 <span className="inline-flex items-center gap-1 text-primary font-medium">
-                  <BellRing className="h-3 w-3" /> {reminderLabels.join(" · ")}
+                  <BellRing className="h-3 w-3 shrink-0" /> {reminderLabels.join(" · ")}
                 </span>
               )}
               {item.receipt_document_id && (
                 <span className="inline-flex items-center gap-1 text-primary font-semibold">
-                  <Receipt className="h-3 w-3" /> Recibo gerado
+                  <Receipt className="h-3 w-3 shrink-0" /> Recibo gerado
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 lg:border-t-0 lg:pt-0">
-            <div className="text-left lg:text-right">
-              <div className="text-lg font-extrabold tabular text-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-3 lg:flex-nowrap lg:border-t-0 lg:pt-0 lg:gap-4">
+            <div className="text-left lg:text-right shrink-0">
+              <div className="text-base sm:text-lg font-extrabold tabular text-foreground">
                 {MT(item.amount)}
               </div>
               {effectiveStatus === "paid" && item.paid_amount > 0 && (
@@ -463,14 +500,14 @@ function PagamentosAgendaPage() {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
               {isActive && (
                 <button
                   type="button"
                   onClick={() => setLiquidatingSchedule(item)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground shadow-soft hover:opacity-95 transition"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground shadow-soft hover:opacity-95 transition whitespace-nowrap"
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   {isReceivable ? "Recebido" : "Pagar"}
                 </button>
               )}
@@ -480,10 +517,10 @@ function PagamentosAgendaPage() {
                   href={waUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-500 hover:text-white transition dark:text-emerald-300"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 p-2 sm:px-3 sm:py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-500 hover:text-white transition dark:text-emerald-300"
                   title="Enviar lembrete via WhatsApp"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" />
+                  <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">WhatsApp</span>
                 </a>
               )}
@@ -497,7 +534,7 @@ function PagamentosAgendaPage() {
                       setFormPrefill(null);
                       setIsFormOpen(true);
                     }}
-                    className="rounded-full border border-border bg-background p-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition"
+                    className="grid h-8 w-8 place-items-center rounded-full border border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground transition"
                     title="Editar"
                   >
                     <Edit2 className="h-3.5 w-3.5" />
@@ -505,7 +542,7 @@ function PagamentosAgendaPage() {
                   <button
                     type="button"
                     onClick={() => handleCancelSchedule(item)}
-                    className="rounded-full border border-border bg-background p-2 text-muted-foreground hover:border-amber-500/40 hover:text-amber-700 transition"
+                    className="grid h-8 w-8 place-items-center rounded-full border border-border bg-background text-muted-foreground hover:border-amber-500/40 hover:text-amber-700 transition"
                     title="Anular agendamento"
                   >
                     <Ban className="h-3.5 w-3.5" />
@@ -516,7 +553,7 @@ function PagamentosAgendaPage() {
               <button
                 type="button"
                 onClick={() => handleDeleteSchedule(item)}
-                className="rounded-full border border-border bg-background p-2 text-muted-foreground hover:border-destructive/40 hover:text-destructive transition"
+                className="grid h-8 w-8 place-items-center rounded-full border border-border bg-background text-muted-foreground hover:border-destructive/40 hover:text-destructive transition"
                 title="Remover"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -534,122 +571,131 @@ function PagamentosAgendaPage() {
         title="Pagamentos & Agenda"
         subtitle="Controle quem paga, quando vence e como será pago com notificações automáticas"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSyncRemindersNow}
-              disabled={syncingReminders}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground hover:border-primary/40 disabled:opacity-60 transition"
-              title="Verificar vencimentos e enviar lembretes Push pendentes de hoje"
-            >
-              {syncingReminders ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-              ) : (
-                <BellRing className="h-3.5 w-3.5 text-primary" />
-              )}
-              <span className="hidden sm:inline">Verificar Lembretes</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openNewSchedule()}
-              className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-soft hover:opacity-95 transition"
-            >
-              <Plus className="h-4 w-4" /> Registar Pagamento
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => openNewSchedule()}
+            className="inline-flex h-9 sm:h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-3.5 sm:px-5 text-xs sm:text-sm font-semibold text-primary-foreground shadow-soft hover:opacity-95 transition"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span className="sm:hidden">Agendar</span>
+            <span className="hidden sm:inline">Registar Pagamento</span>
+          </button>
         }
       />
 
-      <div className="mx-auto w-full max-w-7xl space-y-5 p-4 sm:p-6 pb-20">
+      <div className="mx-auto w-full max-w-7xl space-y-4 sm:space-y-5 p-3.5 sm:p-6 pb-24">
+        <PeriodFilterBar value={periodFilter} onChange={setPeriodFilter} />
+
         {/* KPI Summary Grid */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border-2 border-primary/25 bg-primary-soft/20 p-4 shadow-soft">
-            <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-primary">
-              <span>A Receber (Clientes)</span>
-              <Wallet className="h-4 w-4" />
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+          <div className="rounded-2xl border-2 border-primary/25 bg-primary-soft/20 p-3 sm:p-4 shadow-soft">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-primary truncate">
+                A Receber
+              </span>
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">
+                <Wallet className="h-3.5 w-3.5" />
+              </span>
             </div>
-            <div className="mt-2 text-2xl font-extrabold tabular text-foreground">
+            <div className="mt-2 text-base sm:text-xl lg:text-2xl font-extrabold tabular text-foreground leading-tight">
               {MT(kpis.receivableTotal)}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-[11px] sm:text-xs text-muted-foreground truncate">
               {kpis.receivableCount}{" "}
               {kpis.receivableCount === 1 ? "cobrança agendada" : "cobranças agendadas"}
             </p>
           </div>
 
-          <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
-            <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              <span>A Pagar (Obrigações)</span>
-              <CreditCard className="h-4 w-4 text-amber-600" />
+          <div className="rounded-2xl border border-border bg-card p-3 sm:p-4 shadow-soft">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-muted-foreground truncate">
+                A Pagar
+              </span>
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                <CreditCard className="h-3.5 w-3.5" />
+              </span>
             </div>
-            <div className="mt-2 text-2xl font-extrabold tabular text-foreground">
+            <div className="mt-2 text-base sm:text-xl lg:text-2xl font-extrabold tabular text-foreground leading-tight">
               {MT(kpis.payableTotal)}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-[11px] sm:text-xs text-muted-foreground truncate">
               {kpis.payableCount}{" "}
               {kpis.payableCount === 1 ? "pagamento previsto" : "pagamentos previstos"}
             </p>
           </div>
 
-          <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
-            <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              <span>Hoje & Próximos 7 Dias</span>
-              <Clock className="h-4 w-4 text-primary" />
+          <div className="rounded-2xl border border-border bg-card p-3 sm:p-4 shadow-soft">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-muted-foreground truncate">
+                Próximos 7d
+              </span>
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                <Clock className="h-3.5 w-3.5" />
+              </span>
             </div>
-            <div className="mt-2 text-2xl font-extrabold tabular text-foreground">
+            <div className="mt-2 text-base sm:text-xl lg:text-2xl font-extrabold tabular text-foreground leading-tight">
               {MT(kpis.upcoming7Total)}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {kpis.upcoming7Count}{" "}
-              {kpis.upcoming7Count === 1 ? "compromisso esta semana" : "compromissos esta semana"}
+            <p className="mt-1 text-[11px] sm:text-xs text-muted-foreground truncate">
+              {kpis.upcoming7Count} {kpis.upcoming7Count === 1 ? "compromisso" : "compromissos"}
             </p>
           </div>
 
           <div
-            className={`rounded-2xl border p-4 shadow-soft ${
+            className={`rounded-2xl border p-3 sm:p-4 shadow-soft ${
               kpis.overdueCount > 0
                 ? "border-destructive/35 bg-destructive/5"
                 : "border-border bg-card"
             }`}
           >
-            <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              <span className={kpis.overdueCount > 0 ? "text-destructive" : ""}>Em Atraso</span>
-              <AlertTriangle
-                className={`h-4 w-4 ${kpis.overdueCount > 0 ? "text-destructive" : "text-primary"}`}
-              />
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`text-[11px] sm:text-xs font-bold uppercase tracking-wider truncate ${
+                  kpis.overdueCount > 0 ? "text-destructive" : "text-muted-foreground"
+                }`}
+              >
+                Em Atraso
+              </span>
+              <span
+                className={`grid h-7 w-7 shrink-0 place-items-center rounded-xl ${
+                  kpis.overdueCount > 0
+                    ? "bg-destructive/15 text-destructive"
+                    : "bg-primary/10 text-primary"
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+              </span>
             </div>
             <div
-              className={`mt-2 text-2xl font-extrabold tabular ${
+              className={`mt-2 text-base sm:text-xl lg:text-2xl font-extrabold tabular leading-tight ${
                 kpis.overdueCount > 0 ? "text-destructive" : "text-foreground"
               }`}
             >
               {MT(kpis.overdueTotal)}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {kpis.overdueCount === 0
-                ? "Sem pagamentos em atraso ✓"
-                : `${kpis.overdueCount} vencido(s) a aguardar baixa`}
+            <p className="mt-1 text-[11px] sm:text-xs text-muted-foreground truncate">
+              {kpis.overdueCount === 0 ? "Sem atrasos ✓" : `${kpis.overdueCount} vencido(s)`}
             </p>
           </div>
         </div>
 
-        {/* Navigation Tabs + Filters */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-soft">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5">
+        {/* Navigation Tabs + Filters + Reminders */}
+        <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-3.5 sm:p-4 shadow-soft">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
               {(
                 [
                   { id: "agenda", label: "Agenda & Pendentes" },
                   { id: "calendar", label: "Calendário do Mês" },
                   { id: "recurring", label: "Recorrentes" },
-                  { id: "paid", label: "Histórico (Liquidados)" },
+                  { id: "paid", label: "Histórico" },
                 ] as { id: ViewTab; label: string }[]
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                  className={`rounded-full px-3 py-2 sm:py-1.5 text-center text-xs font-bold transition truncate ${
                     activeTab === tab.id
                       ? "bg-primary text-primary-foreground shadow-soft"
                       : "bg-muted text-muted-foreground hover:text-foreground"
@@ -660,8 +706,25 @@ function PagamentosAgendaPage() {
               ))}
             </div>
 
-            {activeTab !== "calendar" && (
-              <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSyncRemindersNow}
+              disabled={syncingReminders}
+              className="inline-flex h-9 w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-full border border-primary/30 bg-primary-soft/25 px-4 text-xs font-bold text-primary hover:bg-primary hover:text-primary-foreground disabled:opacity-60 transition"
+              title="Verificar vencimentos e enviar lembretes Push pendentes de hoje"
+            >
+              {syncingReminders ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+              ) : (
+                <BellRing className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>Verificar Lembretes Push</span>
+            </button>
+          </div>
+
+          {activeTab !== "calendar" && (
+            <div className="flex flex-col gap-2.5 border-t border-border/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
                     { id: "all", label: "Todos" },
@@ -684,19 +747,17 @@ function PagamentosAgendaPage() {
                   </button>
                 ))}
               </div>
-            )}
-          </div>
 
-          {activeTab !== "calendar" && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar por cliente, fornecedor, descrição, M-Pesa, e-Mola ou banco..."
-                className="h-10 w-full rounded-full border border-border bg-background pl-10 pr-4 text-sm focus:border-primary focus:outline-none"
-              />
+              <div className="relative w-full sm:max-w-sm">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar cliente, descrição ou conta..."
+                  className="h-9 sm:h-10 w-full rounded-full border border-border bg-background pl-10 pr-4 text-xs sm:text-sm focus:border-primary focus:outline-none"
+                />
+              </div>
             </div>
           )}
         </div>
@@ -746,7 +807,7 @@ function PagamentosAgendaPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold uppercase text-muted-foreground">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center text-[10.5px] sm:text-[11px] font-bold uppercase text-muted-foreground">
                 {WEEKDAY_NAMES.map((d) => (
                   <div key={d} className="py-1">
                     {d}
@@ -754,10 +815,15 @@ function PagamentosAgendaPage() {
                 ))}
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
                 {calendarDays.map((cell, idx) => {
                   if (!cell.iso || !cell.dayNum) {
-                    return <div key={`blank-${idx}`} className="h-20 rounded-xl bg-muted/15" />;
+                    return (
+                      <div
+                        key={`blank-${idx}`}
+                        className="h-12 sm:h-20 rounded-lg sm:rounded-xl bg-muted/15"
+                      />
+                    );
                   }
                   const isToday = cell.iso === toLocalIsoDate();
                   const isSelected = cell.iso === selectedCalDate;
@@ -768,13 +834,14 @@ function PagamentosAgendaPage() {
                     (e) => e.item.direction === "payable" && e.effectiveStatus !== "paid",
                   );
                   const hasOverdue = cell.entries.some((e) => e.effectiveStatus === "overdue");
+                  const hasOnlyPaid = cell.entries.length > 0 && !hasReceivable && !hasPayable;
 
                   return (
                     <button
                       key={cell.iso}
                       type="button"
                       onClick={() => setSelectedCalDate(cell.iso!)}
-                      className={`h-20 rounded-xl border p-1.5 text-left flex flex-col justify-between transition ${
+                      className={`h-12 sm:h-20 rounded-lg sm:rounded-xl border p-1 sm:p-1.5 text-left flex flex-col justify-between transition ${
                         isSelected
                           ? "border-2 border-primary bg-primary-soft/30"
                           : isToday
@@ -784,17 +851,31 @@ function PagamentosAgendaPage() {
                     >
                       <div className="flex items-center justify-between w-full">
                         <span
-                          className={`text-xs font-bold ${
+                          className={`text-[11px] sm:text-xs font-bold ${
                             isToday ? "text-primary underline" : "text-foreground"
                           }`}
                         >
                           {cell.dayNum}
                         </span>
                         {hasOverdue && (
-                          <span className="h-2 w-2 rounded-full bg-destructive" title="Em atraso" />
+                          <span
+                            className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-destructive shrink-0"
+                            title="Em atraso"
+                          />
                         )}
                       </div>
-                      <div className="space-y-0.5 overflow-hidden">
+
+                      {/* Mobile compact indicator dots */}
+                      <div className="flex items-center gap-1 sm:hidden">
+                        {hasReceivable && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
+                        {hasPayable && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                        {hasOnlyPaid && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />
+                        )}
+                      </div>
+
+                      {/* Tablet/Desktop crisp pills */}
+                      <div className="hidden sm:block space-y-0.5 overflow-hidden">
                         {hasReceivable && (
                           <div className="truncate rounded bg-primary/15 px-1 py-0.5 text-[9.5px] font-bold text-primary">
                             Receber
@@ -805,7 +886,7 @@ function PagamentosAgendaPage() {
                             Pagar
                           </div>
                         )}
-                        {cell.entries.length > 0 && !hasReceivable && !hasPayable && (
+                        {hasOnlyPaid && (
                           <div className="truncate rounded bg-muted px-1 py-0.5 text-[9.5px] font-semibold text-muted-foreground">
                             Pago ✓
                           </div>

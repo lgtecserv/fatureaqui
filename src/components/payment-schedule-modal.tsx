@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BellRing,
   Calendar,
   CreditCard,
+  FileText,
   Loader2,
   Repeat,
   Split,
@@ -26,6 +28,11 @@ import {
   formatDatePt,
   getDefaultCompanyAccountDetails,
 } from "@/lib/payment-schedules";
+import {
+  CounterpartySearchPicker,
+  InvoiceSearchPicker,
+  type OpenInvoiceOption,
+} from "@/components/schedule-pickers";
 import type {
   Company,
   Document,
@@ -153,7 +160,7 @@ export function PaymentScheduleModal({
     enabled: isOpen && Boolean(company?.id),
   });
 
-  const openInvoices = useMemo(() => {
+  const openInvoices = useMemo<OpenInvoiceOption[]>(() => {
     if (!allDocs.length) return [];
     const metrics = computeFinancialMetrics(allDocs);
     return allDocs
@@ -167,10 +174,15 @@ export function PaymentScheduleModal({
           info.effectiveStatus !== "rascunho"
         );
       })
-      .map((doc) => ({
-        doc,
-        remaining: metrics.invoiceBalancesById[doc.id]?.remainingAmount ?? Number(doc.total),
-      }));
+      .map((doc) => {
+        const info = metrics.invoiceBalancesById[doc.id];
+        return {
+          doc,
+          remaining: info?.remainingAmount ?? Number(doc.total),
+          effectiveStatus: info?.effectiveStatus ?? doc.status,
+          paidAmount: info?.paidAmount ?? 0,
+        };
+      });
   }, [allDocs]);
 
   useEffect(() => {
@@ -239,7 +251,7 @@ export function PaymentScheduleModal({
     });
   }, [mode, totalAmount, firstDueDate, installmentCount, recurrenceInterval]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === "undefined") return null;
 
   const handleSelectClient = (clientId: string) => {
     setSelectedClientId(clientId);
@@ -383,511 +395,565 @@ export function PaymentScheduleModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl border border-border bg-card shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-card/95 px-6 py-4 backdrop-blur">
-          <div>
-            <h2 className="text-lg font-extrabold text-foreground">
+  const modalContent = (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 sm:p-6 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="flex w-full max-w-2xl max-h-[82dvh] sm:max-h-[86dvh] flex-col overflow-hidden rounded-2xl sm:rounded-3xl border border-border bg-card shadow-2xl">
+        {/* Pinned Header */}
+        <div className="shrink-0 flex items-start justify-between gap-3 border-b border-border bg-card px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold text-foreground leading-snug">
               {isEditing ? "Editar Agendamento de Pagamento" : "Registar Dia de Pagamento"}
             </h2>
-            <p className="text-xs text-muted-foreground">
+            <p className="mt-0.5 text-[11px] sm:text-xs text-muted-foreground leading-relaxed">
               Defina quem paga, quando vence, como será pago e ative lembretes automáticos.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label="Fechar janela"
+            className="shrink-0 grid h-8 w-8 place-items-center rounded-full border border-border/70 bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5 p-6">
-          {/* 1. Direction */}
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setDirection("receivable");
-                if (!paymentAccountDetails) {
-                  setPaymentAccountDetails(getDefaultCompanyAccountDetails(company, paymentMethod));
-                }
-              }}
-              className={`flex items-center justify-center gap-2 rounded-2xl border-2 px-4 py-3 text-sm font-bold transition ${
-                direction === "receivable"
-                  ? "border-primary bg-primary-soft text-primary"
-                  : "border-border bg-background text-muted-foreground hover:border-primary/40"
-              }`}
-            >
-              <Wallet className="h-4 w-4" /> A Receber (Entrada)
-            </button>
-            <button
-              type="button"
-              onClick={() => setDirection("payable")}
-              className={`flex items-center justify-center gap-2 rounded-2xl border-2 px-4 py-3 text-sm font-bold transition ${
-                direction === "payable"
-                  ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                  : "border-border bg-background text-muted-foreground hover:border-amber-500/40"
-              }`}
-            >
-              <CreditCard className="h-4 w-4" /> A Pagar (Saída)
-            </button>
-          </div>
-
-          {/* 2. Optional invoice link for receivables */}
-          {direction === "receivable" && openInvoices.length > 0 && (
-            <div className="rounded-2xl border border-primary/20 bg-primary-soft/25 p-3.5 space-y-2">
-              <label className="block text-xs font-bold uppercase tracking-wider text-primary">
-                Associar a uma Fatura Pendente (Opcional — gera Recibo automático ao liquidar)
-              </label>
-              <select
-                value={selectedDocumentId}
-                onChange={(e) => handleSelectInvoice(e.target.value)}
-                className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+        {/* Scrollable Body + Pinned Footer inside form */}
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
+            {/* 1. Direction */}
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setDirection("receivable");
+                  if (!paymentAccountDetails) {
+                    setPaymentAccountDetails(
+                      getDefaultCompanyAccountDetails(company, paymentMethod),
+                    );
+                  }
+                }}
+                className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 px-3 py-3 text-center transition sm:flex-row sm:justify-start sm:gap-3 sm:px-4 sm:text-left ${
+                  direction === "receivable"
+                    ? "border-primary bg-primary-soft/60 text-primary"
+                    : "border-border bg-background text-muted-foreground hover:border-primary/40"
+                }`}
               >
-                <option value="">Sem fatura associada / Registo livre</option>
-                {openInvoices.map(({ doc, remaining }) => (
-                  <option key={doc.id} value={doc.id}>
-                    {doc.number} · {doc.client_name} (Em falta: {MT(remaining)})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+                <span
+                  className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl ${
+                    direction === "receivable"
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground"
+                  }`}
+                >
+                  <Wallet className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs sm:text-sm font-bold leading-tight">
+                    A Receber
+                  </span>
+                  <span className="block text-[11px] font-medium opacity-80 leading-tight mt-0.5">
+                    Entrada de valor
+                  </span>
+                </span>
+              </button>
 
-          {/* 3. QUEM (Who) */}
-          <div className="rounded-2xl border border-border bg-muted/20 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-foreground">
-                <User className="h-3.5 w-3.5 text-primary" />
-                {direction === "receivable"
-                  ? "Quem vai pagar (Cliente / Pagador)"
-                  : "A quem vai pagar (Beneficiário)"}
-              </span>
-              <div className="flex gap-1 rounded-full bg-background p-0.5 border border-border text-[11px] font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setCounterpartyMode("custom")}
-                  className={`rounded-full px-2.5 py-1 transition ${
-                    counterpartyMode === "custom"
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground"
+              <button
+                type="button"
+                onClick={() => setDirection("payable")}
+                className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 px-3 py-3 text-center transition sm:flex-row sm:justify-start sm:gap-3 sm:px-4 sm:text-left ${
+                  direction === "payable"
+                    ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    : "border-border bg-background text-muted-foreground hover:border-amber-500/40"
+                }`}
+              >
+                <span
+                  className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl ${
+                    direction === "payable"
+                      ? "bg-amber-600 text-white"
+                      : "bg-muted text-muted-foreground"
                   }`}
                 >
-                  Livre
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCounterpartyMode("client")}
-                  className={`rounded-full px-2.5 py-1 transition ${
-                    counterpartyMode === "client"
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground"
-                  }`}
-                >
-                  Clientes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCounterpartyMode("supplier")}
-                  className={`rounded-full px-2.5 py-1 transition ${
-                    counterpartyMode === "supplier"
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground"
-                  }`}
-                >
-                  Fornecedores
-                </button>
+                  <CreditCard className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs sm:text-sm font-bold leading-tight">A Pagar</span>
+                  <span className="block text-[11px] font-medium opacity-80 leading-tight mt-0.5">
+                    Saída / Obrigação
+                  </span>
+                </span>
+              </button>
+            </div>
+
+            {/* 2. Optional invoice link for receivables */}
+            {direction === "receivable" && openInvoices.length > 0 && (
+              <div className="rounded-2xl border border-primary/25 bg-primary-soft/20 p-3.5 sm:p-4 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary mt-0.5">
+                    <FileText className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold uppercase tracking-wide text-primary">
+                      Associar a Fatura Pendente
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Opcional — permite emitir Recibo (RC) automático ao liquidar.
+                    </p>
+                  </div>
+                </div>
+                <InvoiceSearchPicker
+                  invoices={openInvoices}
+                  selectedDocumentId={selectedDocumentId}
+                  onSelect={handleSelectInvoice}
+                />
+              </div>
+            )}
+
+            {/* 3. QUEM (Who) */}
+            <div className="rounded-2xl border border-border bg-muted/20 p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+                    <User className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="text-xs font-bold uppercase tracking-wide text-foreground">
+                    {direction === "receivable" ? "Quem vai pagar" : "A quem vai pagar"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 sm:inline-flex gap-1 rounded-full bg-background p-0.5 border border-border text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setCounterpartyMode("custom")}
+                    className={`rounded-full px-2.5 py-1 text-center transition ${
+                      counterpartyMode === "custom"
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Livre
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCounterpartyMode("client")}
+                    className={`rounded-full px-2.5 py-1 text-center transition ${
+                      counterpartyMode === "client"
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Clientes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCounterpartyMode("supplier")}
+                    className={`rounded-full px-2.5 py-1 text-center transition ${
+                      counterpartyMode === "supplier"
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Fornecedores
+                  </button>
+                </div>
+              </div>
+
+              {counterpartyMode === "client" && (
+                <CounterpartySearchPicker
+                  items={clients}
+                  selectedId={selectedClientId}
+                  onSelect={handleSelectClient}
+                  placeholder="Pesquisar cliente registado"
+                  emptyText="Nenhum cliente encontrado."
+                />
+              )}
+
+              {counterpartyMode === "supplier" && (
+                <CounterpartySearchPicker
+                  items={suppliers}
+                  selectedId={selectedSupplierId}
+                  onSelect={handleSelectSupplier}
+                  placeholder="Pesquisar fornecedor registado"
+                  emptyText="Nenhum fornecedor encontrado."
+                />
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2 min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Nome completo / Empresa *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={counterpartyName}
+                    onChange={(e) => setCounterpartyName(e.target.value)}
+                    placeholder="Ex: Construções Maputo Lda / João M. / Senhorio"
+                    className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Telefone / WhatsApp (opcional)
+                  </label>
+                  <input
+                    type="tel"
+                    value={counterpartyPhone}
+                    onChange={(e) => setCounterpartyPhone(e.target.value)}
+                    placeholder="Ex: 84 123 4567"
+                    className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Email (opcional)
+                  </label>
+                  <input
+                    type="email"
+                    value={counterpartyEmail}
+                    onChange={(e) => setCounterpartyEmail(e.target.value)}
+                    placeholder="financeiro@empresa.co.mz"
+                    className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
               </div>
             </div>
 
-            {counterpartyMode === "client" && (
-              <select
-                value={selectedClientId}
-                onChange={(e) => handleSelectClient(e.target.value)}
-                className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-              >
-                <option value="">Selecionar cliente registado...</option>
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.phone ? `· ${c.phone}` : ""}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {counterpartyMode === "supplier" && (
-              <select
-                value={selectedSupplierId}
-                onChange={(e) => handleSelectSupplier(e.target.value)}
-                className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-              >
-                <option value="">Selecionar fornecedor registado...</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} {s.phone ? `· ${s.phone}` : ""}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="sm:col-span-2">
+            {/* 4. O QUE & QUANTO */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2 min-w-0">
                 <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  Nome completo / Empresa *
+                  Descrição do Pagamento *
                 </label>
                 <input
                   type="text"
                   required
-                  value={counterpartyName}
-                  onChange={(e) => setCounterpartyName(e.target.value)}
-                  placeholder="Ex: Construções Maputo Lda / João M. / Senhorio"
-                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Ex: Renda do escritório, Parcela Fatura FT 2026/12..."
+                  className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  Telefone / WhatsApp (opcional)
-                </label>
-                <input
-                  type="tel"
-                  value={counterpartyPhone}
-                  onChange={(e) => setCounterpartyPhone(e.target.value)}
-                  placeholder="Ex: 84 123 4567"
-                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  Email (opcional)
-                </label>
-                <input
-                  type="email"
-                  value={counterpartyEmail}
-                  onChange={(e) => setCounterpartyEmail(e.target.value)}
-                  placeholder="financeiro@empresa.co.mz"
-                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* 4. O QUE & QUANTO */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                Descrição do Pagamento *
-              </label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Ex: Renda do escritório, Parcela Fatura FT 2026/12, Salário..."
-                className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                Categoria
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as PaymentScheduleCategory)}
-                className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-              >
-                {Object.entries(SCHEDULE_CATEGORIES).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* 5. QUANDO (Data, Parcelas & Recorrência) */}
-          <div className="rounded-2xl border border-border bg-muted/20 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-foreground">
-                <Calendar className="h-3.5 w-3.5 text-primary" /> Quando & Periodicidade
-              </span>
-              {!isEditing && (
-                <div className="flex gap-1 rounded-full bg-background p-0.5 border border-border text-[11px] font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => setMode("single")}
-                    className={`rounded-full px-2.5 py-1 transition ${
-                      mode === "single"
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    Único
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode("installments")}
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 transition ${
-                      mode === "installments"
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    <Split className="h-3 w-3" /> Parcelas
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode("recurring")}
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 transition ${
-                      mode === "recurring"
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    <Repeat className="h-3 w-3" /> Recorrente
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  {mode === "installments" ? "Valor Total (a dividir) em MT *" : "Valor (MT) *"}
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="0.01"
-                  step="0.01"
-                  value={totalAmount}
-                  onChange={(e) => setTotalAmount(e.target.value)}
-                  placeholder="0.00"
-                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm font-bold tabular text-foreground focus:border-primary focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  {mode === "installments"
-                    ? "Data da 1.ª Parcela *"
-                    : "Data Prevista do Pagamento *"}
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={firstDueDate}
-                  onChange={(e) => setFirstDueDate(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-                />
-              </div>
-
-              {mode === "installments" && !isEditing && (
-                <>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                      Número de Parcelas
-                    </label>
-                    <input
-                      type="number"
-                      min={2}
-                      max={36}
-                      value={installmentCount}
-                      onChange={(e) =>
-                        setInstallmentCount(Math.max(2, Math.min(36, Number(e.target.value) || 2)))
-                      }
-                      className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm font-bold text-foreground focus:border-primary focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                      Intervalo entre Parcelas
-                    </label>
-                    <select
-                      value={recurrenceInterval}
-                      onChange={(e) =>
-                        setRecurrenceInterval(e.target.value as PaymentRecurrenceInterval)
-                      }
-                      className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-                    >
-                      <option value="weekly">Semanal</option>
-                      <option value="biweekly">Quinzenal</option>
-                      <option value="monthly">Mensal</option>
-                      <option value="quarterly">Trimestral</option>
-                    </select>
-                  </div>
-                </>
-              )}
-
-              {mode === "recurring" && (
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                    Frequência da Repetição Automática
-                  </label>
-                  <select
-                    value={recurrenceInterval}
-                    onChange={(e) =>
-                      setRecurrenceInterval(e.target.value as PaymentRecurrenceInterval)
-                    }
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-                  >
-                    {Object.entries(RECURRENCE_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label} (cria o ciclo seguinte ao liquidar)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-
-            {installmentPreview.length > 1 && (
-              <div className="rounded-xl border border-border bg-card p-3 space-y-1.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Pré-visualização das {installmentPreview.length} parcelas:
-                </div>
-                <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
-                  {installmentPreview.map((p) => (
-                    <div
-                      key={p.installmentNumber}
-                      className="flex items-center justify-between rounded-lg bg-muted/40 px-2.5 py-1.5"
-                    >
-                      <span className="font-semibold text-foreground">
-                        {p.installmentNumber}/{p.totalInstallments} · {formatDatePt(p.dueDate)}
-                      </span>
-                      <span className="font-bold tabular text-primary">{MT(p.amount)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 6. COMO (How) */}
-          <div className="rounded-2xl border border-border bg-muted/20 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-foreground">
-                <CreditCard className="h-3.5 w-3.5 text-primary" /> Como será pago
-              </span>
-              {direction === "receivable" && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPaymentAccountDetails(
-                      getDefaultCompanyAccountDetails(company, paymentMethod),
-                    )
-                  }
-                  className="text-xs font-semibold text-primary hover:underline"
-                >
-                  Preencher conta da empresa
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  Método de Pagamento
+                  Categoria
                 </label>
                 <select
-                  value={paymentMethod}
-                  onChange={(e) => {
-                    const nextMethod = e.target.value as PaymentScheduleMethod;
-                    setPaymentMethod(nextMethod);
-                    if (direction === "receivable" && !paymentAccountDetails) {
-                      setPaymentAccountDetails(
-                        getDefaultCompanyAccountDetails(company, nextMethod),
-                      );
-                    }
-                  }}
-                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as PaymentScheduleCategory)}
+                  className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
                 >
-                  {Object.entries(SCHEDULE_PAYMENT_METHODS).map(([k, label]) => (
+                  {Object.entries(SCHEDULE_CATEGORIES).map(([k, label]) => (
                     <option key={k} value={k}>
                       {label}
                     </option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  Conta / Número / Referência
-                </label>
-                <input
-                  type="text"
-                  value={paymentAccountDetails}
-                  onChange={(e) => setPaymentAccountDetails(e.target.value)}
-                  placeholder="Ex: M-Pesa 84 123 4567 ou NIB BCI"
-                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  Observações (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Detalhes combinados com o cliente ou fornecedor..."
-                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
-                />
-              </div>
             </div>
-          </div>
 
-          {/* 7. LEMBRETES PUSH */}
-          <div className="rounded-2xl border border-primary/25 bg-primary-soft/20 p-4 space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-primary">
-              <BellRing className="h-4 w-4" /> Lembretes por Notificação Push (mesmo fora da app)
+            {/* 5. QUANDO (Data, Parcelas & Recorrência) */}
+            <div className="rounded-2xl border border-border bg-muted/20 p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+                    <Calendar className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="text-xs font-bold uppercase tracking-wide text-foreground">
+                    Quando &amp; Periodicidade
+                  </span>
+                </div>
+                {!isEditing && (
+                  <div className="grid grid-cols-3 sm:inline-flex gap-1 rounded-full bg-background p-0.5 border border-border text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setMode("single")}
+                      className={`rounded-full px-2.5 py-1 text-center transition ${
+                        mode === "single"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Único
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode("installments")}
+                      className={`inline-flex items-center justify-center gap-1 rounded-full px-2.5 py-1 transition ${
+                        mode === "installments"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Split className="h-3 w-3 shrink-0" /> Parcelas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode("recurring")}
+                      className={`inline-flex items-center justify-center gap-1 rounded-full px-2.5 py-1 transition ${
+                        mode === "recurring"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Repeat className="h-3 w-3 shrink-0" /> Recorrente
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    {mode === "installments" ? "Valor Total (a dividir) em MT *" : "Valor (MT) *"}
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={totalAmount}
+                    onChange={(e) => setTotalAmount(e.target.value)}
+                    placeholder="0.00"
+                    className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm font-bold tabular text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    {mode === "installments"
+                      ? "Data da 1.ª Parcela *"
+                      : "Data Prevista do Pagamento *"}
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={firstDueDate}
+                    onChange={(e) => setFirstDueDate(e.target.value)}
+                    className="h-10 w-full min-w-0 appearance-none rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+
+                {mode === "installments" && !isEditing && (
+                  <>
+                    <div className="min-w-0">
+                      <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                        Número de Parcelas
+                      </label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={36}
+                        value={installmentCount}
+                        onChange={(e) =>
+                          setInstallmentCount(
+                            Math.max(2, Math.min(36, Number(e.target.value) || 2)),
+                          )
+                        }
+                        className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm font-bold text-foreground focus:border-primary focus:outline-none"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                        Intervalo entre Parcelas
+                      </label>
+                      <select
+                        value={recurrenceInterval}
+                        onChange={(e) =>
+                          setRecurrenceInterval(e.target.value as PaymentRecurrenceInterval)
+                        }
+                        className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                      >
+                        <option value="weekly">Semanal</option>
+                        <option value="biweekly">Quinzenal</option>
+                        <option value="monthly">Mensal</option>
+                        <option value="quarterly">Trimestral</option>
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                {mode === "recurring" && (
+                  <div className="sm:col-span-2 min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                      Frequência da Repetição Automática
+                    </label>
+                    <select
+                      value={recurrenceInterval}
+                      onChange={(e) =>
+                        setRecurrenceInterval(e.target.value as PaymentRecurrenceInterval)
+                      }
+                      className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                    >
+                      {Object.entries(RECURRENCE_LABELS).map(([k, label]) => (
+                        <option key={k} value={k}>
+                          {label} (cria o ciclo seguinte ao liquidar)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {installmentPreview.length > 1 && (
+                <div className="rounded-xl border border-border bg-card p-3 space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Pré-visualização das {installmentPreview.length} parcelas:
+                  </div>
+                  <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                    {installmentPreview.map((p) => (
+                      <div
+                        key={p.installmentNumber}
+                        className="flex items-center justify-between rounded-lg bg-muted/40 px-2.5 py-1.5"
+                      >
+                        <span className="font-semibold text-foreground">
+                          {p.installmentNumber}/{p.totalInstallments} · {formatDatePt(p.dueDate)}
+                        </span>
+                        <span className="font-bold tabular text-primary">{MT(p.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="flex flex-wrap gap-2">
-              {REMINDER_DAY_OPTIONS.map((opt) => {
-                const active = remindDaysBefore.includes(opt.day);
-                return (
+
+            {/* 6. COMO (How) */}
+            <div className="rounded-2xl border border-border bg-muted/20 p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+                    <CreditCard className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="text-xs font-bold uppercase tracking-wide text-foreground">
+                    Como será pago
+                  </span>
+                </div>
+                {direction === "receivable" && (
                   <button
-                    key={opt.day}
                     type="button"
-                    onClick={() => toggleRemindDay(opt.day)}
-                    className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition ${
-                      active
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-background text-muted-foreground hover:border-primary/40"
-                    }`}
+                    onClick={() =>
+                      setPaymentAccountDetails(
+                        getDefaultCompanyAccountDetails(company, paymentMethod),
+                      )
+                    }
+                    className="text-xs font-semibold text-primary hover:underline"
                   >
-                    {active ? "✓ " : ""}
-                    {opt.label}
+                    Preencher conta da empresa
                   </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setRemindOnOverdue((v) => !v)}
-                className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition ${
-                  remindOnOverdue
-                    ? "border-amber-600 bg-amber-600 text-white"
-                    : "border-border bg-background text-muted-foreground hover:border-amber-500/40"
-                }`}
-              >
-                {remindOnOverdue ? "✓ " : ""}
-                Alertar se atrasar
-              </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Método de Pagamento
+                  </label>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => {
+                      const nextMethod = e.target.value as PaymentScheduleMethod;
+                      setPaymentMethod(nextMethod);
+                      if (direction === "receivable" && !paymentAccountDetails) {
+                        setPaymentAccountDetails(
+                          getDefaultCompanyAccountDetails(company, nextMethod),
+                        );
+                      }
+                    }}
+                    className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  >
+                    {Object.entries(SCHEDULE_PAYMENT_METHODS).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Conta / Número / Referência
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentAccountDetails}
+                    onChange={(e) => setPaymentAccountDetails(e.target.value)}
+                    placeholder="Ex: M-Pesa 84 123 4567 ou NIB BCI"
+                    className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-2 min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    Observações (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Detalhes combinados com o cliente ou fornecedor..."
+                    className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 7. LEMBRETES PUSH */}
+            <div className="rounded-2xl border border-primary/25 bg-primary-soft/20 p-3.5 sm:p-4 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+                  <BellRing className="h-3.5 w-3.5" />
+                </span>
+                <span className="text-xs font-bold uppercase tracking-wide text-primary">
+                  Lembretes Push (mesmo fora da app)
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {REMINDER_DAY_OPTIONS.map((opt) => {
+                  const active = remindDaysBefore.includes(opt.day);
+                  return (
+                    <button
+                      key={opt.day}
+                      type="button"
+                      onClick={() => toggleRemindDay(opt.day)}
+                      className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition ${
+                        active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-muted-foreground hover:border-primary/40"
+                      }`}
+                    >
+                      {active ? "✓ " : ""}
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setRemindOnOverdue((v) => !v)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition ${
+                    remindOnOverdue
+                      ? "border-amber-600 bg-amber-600 text-white"
+                      : "border-border bg-background text-muted-foreground hover:border-amber-500/40"
+                  }`}
+                >
+                  {remindOnOverdue ? "✓ " : ""}
+                  Alertar se atrasar
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Submit Actions */}
-          <div className="flex justify-end gap-2 pt-2 border-t border-border">
+          {/* Pinned Footer */}
+          <div className="shrink-0 flex items-center justify-end gap-2 border-t border-border bg-card/95 px-4 py-3 sm:px-6 sm:py-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full border border-border bg-background px-5 py-2.5 text-sm font-semibold text-foreground hover:bg-muted"
+              className="rounded-full border border-border bg-background px-4 py-2 text-xs sm:text-sm font-semibold text-foreground hover:bg-muted transition"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-2 rounded-full bg-primary px-6 py-2.5 text-sm font-bold text-primary-foreground shadow-soft hover:opacity-95 disabled:opacity-60"
+              className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2 text-xs sm:text-sm font-bold text-primary-foreground shadow-soft hover:opacity-95 disabled:opacity-60 transition"
             >
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               {isEditing ? "Guardar Alterações" : "Guardar Agendamento"}
@@ -897,4 +963,6 @@ export function PaymentScheduleModal({
       </div>
     </div>
   );
+
+  return createPortal(modalContent, document.body);
 }

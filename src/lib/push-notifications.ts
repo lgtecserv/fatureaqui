@@ -439,10 +439,32 @@ export async function registerDeviceForPushNotifications(opts: {
   return { granted: true };
 }
 
+export interface PushServerHealth {
+  vapidPublicKey?: string;
+  vapidPrivateConfigured?: boolean;
+  webpushConfigured?: boolean;
+  firebaseProjectId?: string;
+  fcmConfigured: boolean;
+}
+
+export async function getPushServerHealth(): Promise<PushServerHealth | null> {
+  try {
+    const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-push-notification`;
+    const res = await fetch(fnUrl, { method: "GET" });
+    if (!res.ok) return null;
+    return (await res.json()) as PushServerHealth;
+  } catch {
+    return null;
+  }
+}
+
 export async function sendTestPushNotification(isAdmin: boolean): Promise<{
   sent: number;
   failed: number;
   total: number;
+  fcmConfigured?: boolean;
+  webpushConfigured?: boolean;
+  diagnostics?: string[];
 }> {
   const { data, error } = await supabase.functions.invoke("send-push-notification", {
     body: {
@@ -456,5 +478,12 @@ export async function sendTestPushNotification(isAdmin: boolean): Promise<{
     },
   });
   if (error) throw error;
-  return data as { sent: number; failed: number; total: number };
+  return data as {
+    sent: number;
+    failed: number;
+    total: number;
+    fcmConfigured?: boolean;
+    webpushConfigured?: boolean;
+    diagnostics?: string[];
+  };
 }

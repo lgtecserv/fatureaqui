@@ -15,9 +15,11 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import {
+  getPushServerHealth,
   getPushSupportState,
   registerDeviceForPushNotifications,
   sendTestPushNotification,
+  type PushServerHealth,
   type PushSupportState,
 } from "@/lib/push-notifications";
 import {
@@ -246,6 +248,7 @@ export function PushSettingsCard({
 }) {
   const { user } = useAuth();
   const [supportState, setSupportState] = useState<PushSupportState>("default");
+  const [serverHealth, setServerHealth] = useState<PushServerHealth | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [loading, setLoading] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -253,6 +256,7 @@ export function PushSettingsCard({
   useEffect(() => {
     setSoundEnabled(isNotificationSoundEnabled());
     getPushSupportState().then(setSupportState);
+    getPushServerHealth().then(setServerHealth);
   }, []);
 
   const handleToggleSound = () => {
@@ -311,6 +315,7 @@ export function PushSettingsCard({
         setSupportState("granted");
       }
       const res = await sendTestPushNotification(isAdmin);
+      getPushServerHealth().then(setServerHealth);
       playNotificationChime();
       pushForegroundNotificationBanner({
         id: `local-test-${Date.now()}`,
@@ -320,11 +325,27 @@ export function PushSettingsCard({
         link: isAdmin ? "/admin" : "/painel",
         sound: true,
       });
-      toast.success(
-        res.sent > 0
-          ? `Push enviado para ${res.sent} dispositivo(s)!`
-          : "Dispositivo sincronizado e banner testado.",
-      );
+      if (res.sent > 0) {
+        toast.success(`Push fora da app enviado para ${res.sent} dispositivo(s)!`);
+      } else if (res.diagnostics?.includes("missing_firebase_service_account")) {
+        toast.warning(
+          "Banner interno testado, mas falta configurar a chave privada FIREBASE_SERVICE_ACCOUNT_JSON no servidor Supabase para emitir alertas Android fora da app.",
+          { duration: 7000 },
+        );
+      } else if (res.diagnostics?.includes("missing_vapid_keys")) {
+        toast.warning(
+          "Falta configurar VAPID_PRIVATE_JWK no servidor Supabase para Web Push em segundo plano.",
+          { duration: 6000 },
+        );
+      } else if (res.failed > 0) {
+        toast.error(
+          `Push externo falhou (${res.failed}/${res.total}): ${res.diagnostics?.[0] || "verifique a subscrição"}`,
+        );
+      } else {
+        toast.info(
+          "Dispositivo registado localmente; ative ou reabra as permissões Push para registar o token no banco.",
+        );
+      }
     } catch (err) {
       console.error(err);
       toast.error("Falha ao enviar push de teste.");
@@ -373,6 +394,35 @@ export function PushSettingsCard({
             </>
           )}
         </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {serverHealth && (
+          <>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium ${
+                serverHealth.fcmConfigured
+                  ? "bg-emerald-500/10 text-emerald-700"
+                  : "bg-rose-500/10 text-rose-700"
+              }`}
+            >
+              {serverHealth.fcmConfigured
+                ? "Firebase FCM (App Android): Configurado"
+                : "Firebase FCM (App Android): Sem chave de servidor"}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium ${
+                serverHealth.webpushConfigured
+                  ? "bg-emerald-500/10 text-emerald-700"
+                  : "bg-amber-500/10 text-amber-700"
+              }`}
+            >
+              {serverHealth.webpushConfigured
+                ? "Web Push (Navegador): Configurado"
+                : "Web Push (Navegador): Chave privada pendente"}
+            </span>
+          </>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">

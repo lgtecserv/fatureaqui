@@ -1,5 +1,6 @@
 import type { Document as DocxDocument, Paragraph as DocxParagraph, Table as DocxTable, TextRun as DocxTextRun } from "docx";
 import type jsPDF from "jspdf";
+import { saveBlobDownload, saveJsPdfDownload } from "@/lib/native-download";
 import type { Company } from "@/types";
 import {
   fitMmDimensions,
@@ -938,15 +939,12 @@ export async function exportContractToDocx(options: ContractExportOptions): Prom
     ? safeBaseName
     : `${safeBaseName}.docx`;
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = finalName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
+  const url = saveBlobDownload(
+    blob,
+    finalName,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  );
+  return url;
 }
 
 interface WordToken {
@@ -1389,9 +1387,7 @@ export async function buildContractVectorPdf(options: ContractExportOptions): Pr
 export async function exportContractToVectorPdf(options: ContractExportOptions): Promise<boolean> {
   const pdf = await buildContractVectorPdf(options);
   const rawName = (options.filename || options.title || "contrato").trim();
-  const cleanName = rawName.toLowerCase().endsWith(".pdf") ? rawName : `${rawName}.pdf`;
-  pdf.save(cleanName);
-  return true;
+  return saveJsPdfDownload(pdf, rawName);
 }
 
 export async function generateContractPdfBase64(

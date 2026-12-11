@@ -28,12 +28,21 @@ import { useAuth } from "@/hooks/use-auth";
 import type { Document, Company, DocumentStatus } from "@/types";
 import { useTranslation } from "react-i18next";
 import { InvoiceViewModal } from "@/components/invoice-view-modal";
+import { saveBlobDownload } from "@/lib/native-download";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   computeFinancialMetrics,
+  computeRangeFinancialMetrics,
   getEffectiveDocumentStatus,
   toLocalIsoDate,
 } from "@/lib/utils/financialMetrics";
+import { PeriodFilterBar } from "@/components/period-filter-bar";
+import {
+  computePeriodRange,
+  createInitialPeriodFilter,
+  isIsoDateInBounds,
+  type PeriodFilterState,
+} from "@/lib/period-filter";
 import { toast } from "sonner";
 import {
   PaymentScheduleModal,
@@ -115,6 +124,9 @@ function FacturacaoPage() {
   const [activeType, setActiveType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | DocumentStatus>("all");
+  const [periodFilter, setPeriodFilter] = useState<PeriodFilterState>(() =>
+    createInitialPeriodFilter("all"),
+  );
   const [currentPage, setCurrentPage] = useState(1);
 
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
@@ -201,11 +213,32 @@ function FacturacaoPage() {
     },
   });
 
+  const periodRange = useMemo(() => computePeriodRange(periodFilter), [periodFilter]);
   const metrics = useMemo(() => computeFinancialMetrics(documents), [documents]);
+  const rangeMetrics = useMemo(
+    () =>
+      periodRange.isFiltered
+        ? computeRangeFinancialMetrics(
+            documents,
+            metrics,
+            periodRange.startIso,
+            periodRange.endIso,
+            periodRange.prevStartIso,
+            periodRange.prevEndIso,
+          )
+        : null,
+    [documents, metrics, periodRange],
+  );
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return documents.filter((d) => {
+      if (
+        periodRange.isFiltered &&
+        !isIsoDateInBounds(d.date, periodRange.startIso, periodRange.endIso)
+      ) {
+        return false;
+      }
       if (activeType !== "all" && d.type !== activeType) return false;
       const effStatus = getEffectiveDocumentStatus(d, metrics);
       if (statusFilter !== "all" && effStatus !== statusFilter) return false;
@@ -218,7 +251,7 @@ function FacturacaoPage() {
       }
       return true;
     });
-  }, [documents, activeType, statusFilter, searchQuery, metrics]);
+  }, [documents, activeType, statusFilter, searchQuery, metrics, periodRange]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -227,7 +260,7 @@ function FacturacaoPage() {
     [filtered, safePage],
   );
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     if (filtered.length === 0) {
       toast.error("Não existem documentos para exportar.");
       return;
@@ -248,12 +281,7 @@ function FacturacaoPage() {
     });
     const csv = "\uFEFF" + [headers.join(","), ...rows].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `documentos-${toLocalIsoDate()}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    await saveBlobDownload(blob, `documentos-${toLocalIsoDate()}.csv`, "text/csv;charset=utf-8");
     toast.success("Lista exportada em CSV.");
   };
 
@@ -273,75 +301,101 @@ function FacturacaoPage() {
       />
 
       <div className="mx-auto w-full max-w-7xl space-y-5 p-4 sm:p-6">
+        <PeriodFilterBar
+          value={periodFilter}
+          onChange={(next) => {
+            setPeriodFilter(next);
+            setCurrentPage(1);
+          }}
+        />
+
         {/* Financial Summary Cards: Clear separation between Real Earnings (RC+VD) and Invoiced (FT) */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border-2 border-primary/30 bg-primary-soft/30 p-4 shadow-soft">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-primary">
-                {t("invoicing.earned_month")}
+                {rangeMetrics ? `Ganho Real (${periodRange.shortLabel})` : t("invoicing.earned_month")}
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-primary-foreground">
                 <TrendingUp className="h-3 w-3" /> Ganho
               </span>
             </div>
             <div className="mt-2 text-lg font-black tabular text-foreground sm:text-xl">
-              {MT(metrics.earnedMonth)}
+              {MT(rangeMetrics ? rangeMetrics.earned : metrics.earnedMonth)}
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              Hoje: <strong className="text-foreground">{MT(metrics.earnedToday)}</strong> · Recibos
-              (RC) + VD
+              {rangeMetrics ? (
+                <>
+                  {periodRange.label} · RC + VD
+                </>
+              ) : (
+                <>
+                  Hoje: <strong className="text-foreground">{MT(metrics.earnedToday)}</strong> · Recibos
+                  (RC) + VD
+                </>
+              )}
             </p>
           </div>
 
           <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                {t("invoicing.invoiced_month")}
+                {rangeMetrics ? `Faturado (${periodRange.shortLabel})` : t("invoicing.invoiced_month")}
               </span>
               <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
                 FT
               </span>
             </div>
             <div className="mt-2 text-lg font-extrabold tabular text-foreground sm:text-xl">
-              {MT(metrics.invoicedMonth)}
+              {MT(rangeMetrics ? rangeMetrics.invoiced : metrics.invoicedMonth)}
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              {metrics.ftCountMonth} {metrics.ftCountMonth === 1 ? "fatura" : "faturas"} · não é
-              ganho até recibo
+              {rangeMetrics ? rangeMetrics.ftCount : metrics.ftCountMonth}{" "}
+              {(rangeMetrics ? rangeMetrics.ftCount : metrics.ftCountMonth) === 1
+                ? "fatura"
+                : "faturas"}{" "}
+              · não é ganho até recibo
             </p>
           </div>
 
           <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                {t("invoicing.pending")}
+                {rangeMetrics ? `Por Receber (${periodRange.shortLabel})` : t("invoicing.pending")}
               </span>
               <Clock className="h-3.5 w-3.5 text-warning-foreground" />
             </div>
             <div className="mt-2 text-lg font-extrabold tabular text-foreground sm:text-xl">
-              {MT(metrics.pendingTotal)}
+              {MT(rangeMetrics ? rangeMetrics.pendingTotal : metrics.pendingTotal)}
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              {metrics.pendingCount}{" "}
-              {metrics.pendingCount === 1 ? "fatura aguarda recibo" : "faturas aguardam recibo"}
+              {rangeMetrics ? rangeMetrics.pendingCount : metrics.pendingCount}{" "}
+              {(rangeMetrics ? rangeMetrics.pendingCount : metrics.pendingCount) === 1
+                ? "fatura aguarda recibo"
+                : "faturas aguardam recibo"}
             </p>
           </div>
 
           <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                {t("invoicing.canceled")}
+                {rangeMetrics ? `Anulado (${periodRange.shortLabel})` : t("invoicing.canceled")}
               </span>
-              {metrics.draftsCount > 0 && (
+              {(rangeMetrics ? rangeMetrics.draftsCount : metrics.draftsCount) > 0 && (
                 <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
-                  {metrics.draftsCount} {metrics.draftsCount === 1 ? "rascunho" : "rascunhos"}
+                  {rangeMetrics ? rangeMetrics.draftsCount : metrics.draftsCount}{" "}
+                  {(rangeMetrics ? rangeMetrics.draftsCount : metrics.draftsCount) === 1
+                    ? "rascunho"
+                    : "rascunhos"}
                 </span>
               )}
             </div>
             <div className="mt-2 text-lg font-extrabold tabular text-foreground sm:text-xl">
-              {MT(metrics.canceledMonth)}
+              {MT(rangeMetrics ? rangeMetrics.canceledTotal : metrics.canceledMonth)}
             </div>
-            <p className="mt-1 text-[11px] text-muted-foreground">Total anulado no mês atual</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {rangeMetrics ? `Anulado em ${periodRange.label}` : "Total anulado no mês atual"}
+            </p>
           </div>
         </div>
 
@@ -585,9 +639,10 @@ function FacturacaoPage() {
                                           title: `Cobrança ${r.number}`,
                                           category: "fatura",
                                           totalAmount: Number(
-                                            (bal ? bal.remainingAmount : Number(r.total)).toFixed(
-                                              2,
-                                            ),
+                                            (ftBalance
+                                              ? ftBalance.remainingAmount
+                                              : Number(r.total)
+                                            ).toFixed(2),
                                           ),
                                           firstDueDate: r.due_date || toLocalIsoDate(),
                                         })

@@ -18,6 +18,7 @@ import {
   ArrowRightLeft,
   CalendarClock,
   FileSignature,
+  UserCheck,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -63,6 +64,12 @@ const mainItems: SidebarNavItem[] = [
     icon: CalendarClock,
   },
   { translationKey: "sidebar.clients", title: "Clientes", url: "/painel/clientes", icon: Users },
+  {
+    translationKey: "sidebar.hr",
+    title: "Recursos Humanos",
+    url: "/painel/rh",
+    icon: UserCheck,
+  },
   {
     translationKey: "sidebar.products",
     title: "Artigos & Serviços",
@@ -112,6 +119,7 @@ import { LanguageSwitcher } from "@/components/language-switcher";
 
 import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
+import { usePainelContext } from "@/hooks/use-painel-context";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { useOnboarding } from "@/hooks/use-onboarding";
@@ -129,6 +137,7 @@ export function AppSidebar() {
   });
   const { user, signOut } = useAuth();
   const { data: onboarding } = useOnboarding();
+  const { data: painelCtx } = usePainelContext();
 
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
@@ -150,28 +159,38 @@ export function AppSidebar() {
     }
   };
 
-  const { data: company } = useQuery({
+  const { data: companyData } = useQuery({
     queryKey: ["company", user?.id],
     queryFn: async () => {
       if (!user) return null;
       const { data } = await supabase.from("companies").select("*").eq("user_id", user.id).single();
       return data;
     },
-    enabled: !!user,
+    enabled: !!user && !painelCtx?.company,
   });
+  const company = painelCtx?.company || companyData;
+  const isHrOnlyAccount = painelCtx?.role === "hr_manager";
+
+  const visibleMainItems = isHrOnlyAccount
+    ? mainItems.filter((i) => i.url === "/painel/rh" || i.url === "/painel/contratos")
+    : mainItems;
+  const visibleBottomItems = isHrOnlyAccount
+    ? bottomItems.filter((i) => i.url === "/painel/suporte")
+    : bottomItems;
 
   const { data: subscription } = useQuery({
-    queryKey: ["subscription", user?.id],
+    queryKey: ["subscription", company?.user_id || user?.id],
     queryFn: async () => {
-      if (!user) return null;
+      const targetUid = company?.user_id || user?.id;
+      if (!targetUid) return null;
       const { data } = await supabase
         .from("subscriptions")
         .select("*")
-        .eq("user_id", user.id)
+        .eq("user_id", targetUid)
         .maybeSingle();
       return data;
     },
-    enabled: !!user,
+    enabled: !!(company?.user_id || user?.id),
   });
 
   const { data: settings } = useQuery({
@@ -226,7 +245,7 @@ export function AppSidebar() {
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {mainItems.map((item) => (
+              {visibleMainItems.map((item) => (
                 <SidebarMenuItem key={item.url}>
                   <SidebarMenuButton
                     asChild
@@ -270,7 +289,7 @@ export function AppSidebar() {
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {bottomItems.map((item) => (
+              {visibleBottomItems.map((item) => (
                 <SidebarMenuItem key={item.url}>
                   <SidebarMenuButton
                     asChild
@@ -325,7 +344,9 @@ export function AppSidebar() {
               {user?.user_metadata?.full_name || company?.name || "Utilizador"}
             </span>
             <span className="truncate text-xs text-muted-foreground">
-              {isProActive ? (
+              {isHrOnlyAccount ? (
+                <span className="font-semibold text-primary">Perfil RH Exclusivo</span>
+              ) : isProActive ? (
                 t("sidebar.pro_plan", { days: daysLeft })
               ) : isPending ? (
                 t("sidebar.pending")

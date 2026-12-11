@@ -392,3 +392,131 @@ export function buildFinancialChartSeries(
     invoiced: Math.max(0, Math.round(buckets[i].invoiced * 100) / 100),
   }));
 }
+
+export interface RangeFinancialSummary {
+  earned: number;
+  earnedPrev: number;
+  earnedDeltaPct: number;
+  receipts: number;
+  cashSales: number;
+  invoiced: number;
+  invoicedPrev: number;
+  invoicedDeltaPct: number;
+  ftCount: number;
+  pendingTotal: number;
+  pendingCount: number;
+  canceledTotal: number;
+  draftsCount: number;
+  activeClients: number;
+  activeClientsDeltaPct: number;
+}
+
+/**
+ * Compute metrics scoped to an arbitrary [startIso..endIso] window while preserving
+ * global FT payment settlement state from `baseMetrics`.
+ */
+export function computeRangeFinancialMetrics(
+  documents: Document[],
+  baseMetrics: FinancialMetrics,
+  startIso: string | null,
+  endIso: string | null,
+  prevStartIso: string | null = null,
+  prevEndIso: string | null = null,
+): RangeFinancialSummary {
+  const inBounds = (dateStr: string | undefined | null, s: string | null, e: string | null) => {
+    if (!s && !e) return true;
+    if (!dateStr) return false;
+    const norm = dateStr.trim().slice(0, 10);
+    if (s && norm < s) return false;
+    if (e && norm > e) return false;
+    return true;
+  };
+
+  let earned = 0;
+  let earnedPrev = 0;
+  let receipts = 0;
+  let cashSales = 0;
+  let invoiced = 0;
+  let invoicedPrev = 0;
+  let ftCount = 0;
+  let pendingTotal = 0;
+  let pendingCount = 0;
+  let canceledTotal = 0;
+  let draftsCount = 0;
+  const clients = new Set<string>();
+  const prevClients = new Set<string>();
+
+  for (const doc of documents) {
+    const status = (doc.status || "").toLowerCase();
+    const total = Number(doc.total) || 0;
+    const inCur = inBounds(doc.date, startIso, endIso);
+    const inPrev = Boolean(prevStartIso || prevEndIso) && inBounds(doc.date, prevStartIso, prevEndIso);
+
+    if (status === "rascunho") {
+      if (inCur) draftsCount += 1;
+      continue;
+    }
+
+    if (status === "cancelado") {
+      if (inCur && ["FT", "VD", "RC", "NC", "ND"].includes(doc.type)) {
+        canceledTotal += total;
+      }
+      continue;
+    }
+
+    if (doc.type === "RC" || doc.type === "VD") {
+      if (inCur) {
+        earned += total;
+        if (doc.type === "RC") receipts += total;
+        if (doc.type === "VD") cashSales += total;
+      }
+      if (inPrev) earnedPrev += total;
+    }
+
+    if (doc.type === "FT") {
+      if (inCur) {
+        invoiced += total;
+        ftCount += 1;
+        const bal = baseMetrics.invoiceBalancesById[doc.id];
+        if (bal && bal.remainingAmount > 0.01) {
+          pendingTotal += bal.remainingAmount;
+          pendingCount += 1;
+        }
+      }
+      if (inPrev) invoicedPrev += total;
+    } else if (doc.type === "ND") {
+      if (inCur) invoiced += total;
+      if (inPrev) invoicedPrev += total;
+    } else if (doc.type === "NC") {
+      if (inCur) invoiced -= total;
+      if (inPrev) invoicedPrev -= total;
+    }
+
+    if (["FT", "VD", "RC", "NC", "ND"].includes(doc.type) && doc.client_name) {
+      const normalized = doc.client_name.trim().toLowerCase();
+      if (inCur) clients.add(normalized);
+      if (inPrev) prevClients.add(normalized);
+    }
+  }
+
+  const safeInvoiced = Math.max(0, invoiced);
+  const safeInvoicedPrev = Math.max(0, invoicedPrev);
+
+  return {
+    earned,
+    earnedPrev,
+    earnedDeltaPct: calcDeltaPct(earned, earnedPrev),
+    receipts,
+    cashSales,
+    invoiced: safeInvoiced,
+    invoicedPrev: safeInvoicedPrev,
+    invoicedDeltaPct: calcDeltaPct(safeInvoiced, safeInvoicedPrev),
+    ftCount,
+    pendingTotal,
+    pendingCount,
+    canceledTotal,
+    draftsCount,
+    activeClients: clients.size,
+    activeClientsDeltaPct: calcDeltaPct(clients.size, prevClients.size),
+  };
+}

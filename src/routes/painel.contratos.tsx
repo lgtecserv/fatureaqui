@@ -249,6 +249,36 @@ function ContratosPage() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [aiMessages, isAiGenerating]);
 
+  // Pre-fill employment contract details when opened from RH Collaborator drawer
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem("fatureaqui_contract_prefill");
+      if (!raw) return;
+      window.sessionStorage.removeItem("fatureaqui_contract_prefill");
+      const data = JSON.parse(raw) as {
+        type?: ContractType;
+        title?: string;
+        counterpartyName?: string;
+        counterpartyNuit?: string;
+        counterpartyPhone?: string;
+        counterpartyEmail?: string;
+        counterpartyAddress?: string;
+        prompt?: string;
+      };
+      if (data.type) setContractType(data.type);
+      if (data.title) setTitle(data.title);
+      if (data.counterpartyName) setCounterpartyName(data.counterpartyName);
+      if (data.counterpartyNuit) setCounterpartyNuit(data.counterpartyNuit);
+      if (data.counterpartyPhone) setCounterpartyPhone(data.counterpartyPhone);
+      if (data.counterpartyEmail) setCounterpartyEmail(data.counterpartyEmail);
+      if (data.counterpartyAddress) setCounterpartyAddress(data.counterpartyAddress);
+      if (data.prompt) setAiPromptInput(data.prompt);
+      setActiveTab("ai");
+    } catch {
+      // Ignore malformed sessionStorage payload
+    }
+  }, []);
+
   // Fetch company clients for quick counterparty autofill
   const { data: clients = [] } = useQuery({
     queryKey: ["contracts_clients", company?.id],

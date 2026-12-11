@@ -381,3 +381,219 @@ export interface PaymentSchedule {
   created_at: string;
   updated_at: string;
 }
+
+// Human Resources (RH), Restricted HR Profile & Bidirectional Sheets Sync
+export type HrEmployeeStatus = "Ativo" | "Suspenso" | "Desligado";
+export type HrLeaveType =
+  | "ferias"
+  | "doenca"
+  | "maternidade"
+  | "paternidade"
+  | "justificada"
+  | "injustificada"
+  | "dispensa";
+export type HrLeaveStatus = "pendente" | "aprovado" | "rejeitado";
+export type HrPayrollStatus = "rascunho" | "processado" | "pago";
+
+export interface HrProfile {
+  id: string;
+  company_id: string;
+  hr_user_id: string | null;
+  hr_name: string;
+  hr_email: string;
+  hr_phone: string | null;
+  hr_department_title: string;
+  strict_hr_only: boolean;
+  restrict_salary_to_hr: boolean;
+  pin_hash?: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HrEmployee {
+  id: string;
+  company_id: string;
+  employee_code: string;
+  full_name: string;
+  preferred_name: string | null;
+  birth_date: string | null;
+  gender: string | null;
+  nationality: string | null;
+  marital_status: string | null;
+  document_number: string | null;
+  document_expiry: string | null;
+  nuit: string | null;
+  inss_number: string | null;
+  phone: string | null;
+  whatsapp: string | null;
+  email: string | null;
+  province: string | null;
+  city: string | null;
+  address: string | null;
+  job_title: string | null;
+  department: string | null;
+  direct_manager: string | null;
+  hire_date: string | null;
+  contract_type: string | null;
+  work_location: string | null;
+  work_schedule: string | null;
+  status: HrEmployeeStatus;
+  contract_end_date: string | null;
+  probation_end_date: string | null;
+  termination_date: string | null;
+  notes: string | null;
+  custom_fields?: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HrEmergencyContact {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  contact_name: string;
+  relationship: string | null;
+  phone: string | null;
+}
+
+export interface HrEducationRecord {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  academic_level: string | null;
+  institution: string | null;
+  course_area: string | null;
+  certificates: string | null;
+  languages: string | null;
+  previous_experience: string | null;
+}
+
+export interface HrEmployeeDocument {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  has_bi: boolean;
+  has_nuit: boolean;
+  has_cv: boolean;
+  has_certificates: boolean;
+  has_photo: boolean;
+  has_signed_contract: boolean;
+  has_nda: boolean;
+  has_consent: boolean;
+  folder_url: string | null;
+  last_verified_at: string | null;
+}
+
+export interface HrEmployeePayment {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  payment_method: string | null;
+  bank_or_operator: string | null;
+  account_number: string | null;
+  base_salary: number;
+  allowances: number;
+  inss_employee_pct: number;
+  inss_employer_pct: number;
+  irps_monthly: number;
+  currency: string;
+}
+
+export interface HrDependent {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  dependent_name: string;
+  relationship: string | null;
+  birth_date: string | null;
+}
+
+export interface HrChangeHistory {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  change_date: string;
+  change_type: string;
+  previous_value: string | null;
+  new_value: string | null;
+  recorded_by: string | null;
+}
+
+export interface HrLeave {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  leave_type: HrLeaveType;
+  start_date: string;
+  end_date: string;
+  days_count: number;
+  status: HrLeaveStatus;
+  reason: string | null;
+  approved_by: string | null;
+  created_at: string;
+}
+
+export interface HrPayrollRun {
+  id: string;
+  company_id: string;
+  period_month: number;
+  period_year: number;
+  title: string;
+  status: HrPayrollStatus;
+  total_gross: number;
+  total_inss_employee: number;
+  total_inss_employer: number;
+  total_irps: number;
+  total_net: number;
+  payment_schedule_id: string | null;
+  paid_at: string | null;
+  created_at: string;
+}
+
+export interface HrPayrollItem {
+  id: string;
+  payroll_run_id: string;
+  company_id: string;
+  employee_id: string;
+  employee_code: string;
+  employee_name: string;
+  base_salary: number;
+  allowances: number;
+  overtime_bonus: number;
+  deductions: number;
+  gross_salary: number;
+  inss_employee: number;
+  inss_employer: number;
+  irps_amount: number;
+  net_salary: number;
+  payment_method: string | null;
+  account_number: string | null;
+  is_paid: boolean;
+}
+
+export interface HrSheetConnection {
+  id: string;
+  company_id: string;
+  spreadsheet_url: string | null;
+  spreadsheet_id: string | null;
+  apps_script_webhook_url: string | null;
+  sync_secret: string;
+  sync_mode: "apps_script_2way" | "csv_readonly";
+  auto_sync_enabled: boolean;
+  last_synced_at: string | null;
+  last_sync_direction: string | null;
+  last_sync_status: string | null;
+  last_error: string | null;
+}
+
+export interface HrSheetSyncLog {
+  id: string;
+  company_id: string;
+  direction: "sheets_to_app" | "app_to_sheets" | "excel_import";
+  status: "success" | "partial" | "error";
+  rows_affected: number;
+  summary: string | null;
+  error_message: string | null;
+  created_at: string;
+}

@@ -2,12 +2,16 @@ package com.fatureaqui.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.media.Ringtone;
@@ -49,6 +53,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
@@ -62,12 +67,13 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String BASE_ORIGIN = "https://www.fatureaqui.com";
-    private static final String DEFAULT_HOME_URL = BASE_ORIGIN + "/painel";
+    private static final String DEFAULT_HOME_URL = TrustedAppUrlValidator.DEFAULT_HOME_URL;
 
     private static WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
@@ -80,8 +86,10 @@ public class MainActivity extends AppCompatActivity {
 
     private ValueCallback<Uri[]> fileUploadCallback;
     private boolean isForeground = false;
+    private volatile boolean trustedOriginActive = false;
     private boolean splashDismissed = false;
     private String lastFcmToken = "";
+    private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
 
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private ActivityResultLauncher<String> notificationPermissionLauncher;
@@ -95,15 +103,17 @@ public class MainActivity extends AppCompatActivity {
 
     public static boolean dispatchForegroundNotification(String title, String body, String url, String type) {
         MainActivity activity = activeInstance.get();
-        if (activity == null || !activity.isForeground || activity.webView == null) {
+        if (activity == null || !activity.isForeground || !activity.trustedOriginActive || activity.webView == null) {
             return false;
         }
+        String safeUrl = TrustedAppUrlValidator.buildTrustedUrlFromNotificationPath(url);
         activity.runOnUiThread(() -> {
+            if (!activity.isTrustedCurrentOrigin()) return;
             try {
                 JSONObject payload = new JSONObject();
                 payload.put("title", title);
                 payload.put("body", body);
-                payload.put("link", url);
+                payload.put("link", safeUrl);
                 payload.put("type", type);
                 String js = "window.__onFatureAquiPushReceived && window.__onFatureAquiPushReceived("
                         + payload.toString() + ");";
@@ -138,17 +148,15 @@ public class MainActivity extends AppCompatActivity {
         configureBackNavigation();
         refreshFcmTokenAsync();
 
-        String initialUrl = resolveTargetUrl(getIntent());
-        webView.loadUrl(initialUrl);
+        loadTrustedIntentUrl(getIntent(), true);
     }
 
     @Override
     protected void onNewIntent(@NonNull Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        String nextUrl = resolveTargetUrl(intent);
-        if (webView != null && !TextUtils.isEmpty(nextUrl)) {
-            webView.loadUrl(nextUrl);
+        if (intent != null && intent.getData() != null) {
+            loadTrustedIntentUrl(intent, false);
         }
     }
 
@@ -179,6 +187,7 @@ public class MainActivity extends AppCompatActivity {
         if (webView != null) {
             webView.destroy();
         }
+        downloadExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -354,18 +363,25 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    @SuppressWarnings("deprecation")
     private void configureWebView() {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setGeolocationEnabled(false);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            settings.setSafeBrowsingEnabled(true);
+        }
 
         String defaultUa = settings.getUserAgentString();
         String cleanUa = defaultUa.replace("; wv", "") + " FatureAquiAndroid/" + BuildConfig.VERSION_NAME;
@@ -379,14 +395,21 @@ public class MainActivity extends AppCompatActivity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                trustedOriginActive = TrustedAppUrlValidator.isTrustedOriginUrl(url);
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
+                Uri uri = request != null ? request.getUrl() : null;
                 return handleNavigationUri(uri);
             }
 
             @Override
             public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
+                trustedOriginActive = TrustedAppUrlValidator.isTrustedOriginUrl(url);
                 offlineOverlay.setVisibility(View.GONE);
                 dismissSplash();
             }
@@ -394,10 +417,13 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                trustedOriginActive = TrustedAppUrlValidator.isTrustedOriginUrl(url);
                 dismissSplash();
-                injectNativeWebHelpers();
-                if (!TextUtils.isEmpty(lastFcmToken)) {
-                    emitTokenToWeb(lastFcmToken);
+                if (trustedOriginActive) {
+                    injectNativeWebHelpers();
+                    if (!TextUtils.isEmpty(lastFcmToken)) {
+                        emitTokenToWeb(lastFcmToken);
+                    }
                 }
             }
 
@@ -462,20 +488,29 @@ public class MainActivity extends AppCompatActivity {
 
     private DownloadListener createDownloadListener() {
         return (url, userAgent, contentDisposition, mimetype, contentLength) -> {
-            if (url == null) return;
-            String filename = URLUtil.guessFileName(url, contentDisposition, mimetype);
+            if (url == null || !isTrustedCurrentOrigin()) return;
+            String resolvedMime = TextUtils.isEmpty(mimetype) ? "application/pdf" : mimetype;
+            String filename = URLUtil.guessFileName(url, contentDisposition, resolvedMime);
+            if (filename != null && (filename.equals("download.bin") || filename.equals("download"))) {
+                filename = sanitizeFilename("documento-fatureaqui", resolvedMime);
+            }
             if (url.startsWith("data:")) {
-                saveDataOrBase64File(url, filename, mimetype);
+                saveDataOrBase64File(url, filename, resolvedMime);
                 return;
             }
-            if (url.startsWith("blob:")) {
+            if (TrustedAppUrlValidator.isTrustedBlobUrl(url)) {
                 String safeUrl = JSONObject.quote(url);
                 String safeName = JSONObject.quote(filename);
-                String safeMime = JSONObject.quote(TextUtils.isEmpty(mimetype) ? "application/pdf" : mimetype);
-                String js = "(function(){fetch(" + safeUrl + ").then(function(r){return r.blob();})"
+                String safeMime = JSONObject.quote(resolvedMime);
+                String js = "(function(){var nameMap=window.__fatureAquiPendingNames||{};"
+                        + "var resolvedName=nameMap[" + safeUrl + "]||" + safeName + ";"
+                        + "fetch(" + safeUrl + ").then(function(r){return r.blob();})"
                         + ".then(function(b){var fr=new FileReader();fr.onloadend=function(){"
-                        + "window.FatureAquiAndroid&&window.FatureAquiAndroid.saveDownloadedFile(fr.result,"
-                        + safeName + ",b.type||" + safeMime + ");};fr.readAsDataURL(b);});})();";
+                        + "if(window.FatureAquiAndroid&&fr.result){"
+                        + "window.FatureAquiAndroid.saveDownloadedFile(fr.result,resolvedName,b.type||" + safeMime + ");}};"
+                        + "fr.readAsDataURL(b);}).catch(function(e){"
+                        + "if(window.FatureAquiAndroid&&window.FatureAquiAndroid.reportDownloadError){"
+                        + "window.FatureAquiAndroid.reportDownloadError(String(e));}});})();";
                 webView.evaluateJavascript(js, null);
                 return;
             }
@@ -484,26 +519,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean handleNavigationUri(Uri uri) {
-        if (uri == null) return false;
-        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
-        String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
-
-        if ("http".equals(scheme) || "https".equals(scheme)) {
-            if (host.equals("www.fatureaqui.com")
-                    || host.equals("fatureaqui.com")
-                    || host.endsWith(".supabase.co")
-                    || host.equals("accounts.google.com")) {
-                return false;
-            }
-            openExternalUri(uri);
-            return true;
+        if (uri == null) return true;
+        if (TrustedAppUrlValidator.isTrustedOriginUrl(uri.toString())) {
+            return false;
         }
-
         openExternalUri(uri);
         return true;
     }
 
     private void openExternalUri(Uri uri) {
+        if (uri == null || !TrustedAppUrlValidator.isAllowedExternalScheme(uri.getScheme())) {
+            return;
+        }
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, uri);
             startActivity(intent);
@@ -526,18 +553,23 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private String resolveTargetUrl(Intent intent) {
-        if (intent != null) {
-            String extraPath = intent.getStringExtra("url");
-            if (!TextUtils.isEmpty(extraPath)) {
-                return extraPath.startsWith("http") ? extraPath : BASE_ORIGIN + extraPath;
-            }
-            Uri data = intent.getData();
-            if (data != null && !TextUtils.isEmpty(data.toString())) {
-                return data.toString();
-            }
+    private void loadTrustedIntentUrl(Intent intent, boolean fallbackToDefaultHome) {
+        if (webView == null) return;
+        Uri data = intent != null ? intent.getData() : null;
+        if (data == null && !fallbackToDefaultHome) {
+            return;
         }
-        return DEFAULT_HOME_URL;
+        String safeUrl = TrustedAppUrlValidator.sanitizeIncomingIntentUrl(data != null ? data.toString() : null);
+        trustedOriginActive = TrustedAppUrlValidator.isTrustedOriginUrl(safeUrl);
+        webView.loadUrl(safeUrl);
+    }
+
+    private boolean isTrustedCurrentOrigin() {
+        if (webView == null) return false;
+        String currentUrl = webView.getUrl();
+        boolean trusted = TrustedAppUrlValidator.isTrustedOriginUrl(currentUrl);
+        trustedOriginActive = trusted;
+        return trusted;
     }
 
     private void dismissSplash() {
@@ -551,28 +583,43 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void injectNativeWebHelpers() {
+        if (!isTrustedCurrentOrigin()) return;
         String js = "(function(){"
                 + "if(window.__fatureAquiBridgeReady)return;"
                 + "window.__fatureAquiBridgeReady=true;"
+                + "window.__fatureAquiPendingNames=window.__fatureAquiPendingNames||{};"
                 + "if(window.FatureAquiAndroid){"
                 + "window.print=function(){window.FatureAquiAndroid.printPage();};"
                 + "}"
-                + "var origClick=HTMLAnchorElement.prototype.click;"
-                + "HTMLAnchorElement.prototype.click=function(){"
-                + "var href=this.getAttribute('href')||'';"
-                + "var hasDownload=this.hasAttribute('download');"
-                + "if(window.FatureAquiAndroid&&(href.indexOf('blob:')===0||href.indexOf('data:')===0)&&hasDownload){"
-                + "var fname=this.getAttribute('download')||'documento-fatureaqui.pdf';"
+                + "function handleAnchorNativeDownload(el){"
+                + "if(!window.FatureAquiAndroid||!el)return false;"
+                + "var href=el.getAttribute('href')||'';"
+                + "if(!href)return false;"
+                + "var fname=el.getAttribute('download')||'';"
+                + "if(fname){window.__fatureAquiPendingNames[href]=fname;}"
+                + "if(!(href.indexOf('blob:')===0||href.indexOf('data:')===0))return false;"
+                + "if(!el.hasAttribute('download')&&href.indexOf('blob:')!==0)return false;"
+                + "var outName=fname||'documento-fatureaqui.pdf';"
                 + "if(href.indexOf('data:')===0){"
-                + "window.FatureAquiAndroid.saveDownloadedFile(href,fname,'application/octet-stream');return;"
+                + "window.FatureAquiAndroid.saveDownloadedFile(href,outName,'application/octet-stream');return true;"
                 + "}"
                 + "fetch(href).then(function(r){return r.blob();}).then(function(b){"
                 + "var fr=new FileReader();fr.onloadend=function(){"
-                + "window.FatureAquiAndroid.saveDownloadedFile(fr.result,fname,b.type||'application/pdf');"
+                + "if(fr.result){window.FatureAquiAndroid.saveDownloadedFile(fr.result,outName,b.type||'application/pdf');}"
                 + "};fr.readAsDataURL(b);"
-                + "}).catch(function(){origClick.call(this);}.bind(this));return;"
+                + "}).catch(function(err){"
+                + "window.FatureAquiAndroid.reportDownloadError&&window.FatureAquiAndroid.reportDownloadError(String(err));"
+                + "});return true;"
                 + "}"
+                + "var origClick=HTMLAnchorElement.prototype.click;"
+                + "HTMLAnchorElement.prototype.click=function(){"
+                + "if(handleAnchorNativeDownload(this))return;"
                 + "return origClick.apply(this,arguments);"
+                + "};"
+                + "var origDispatch=EventTarget.prototype.dispatchEvent;"
+                + "EventTarget.prototype.dispatchEvent=function(ev){"
+                + "if(this instanceof HTMLAnchorElement&&ev&&ev.type==='click'&&handleAnchorNativeDownload(this)){return true;}"
+                + "return origDispatch.apply(this,arguments);"
                 + "};"
                 + "})();";
         webView.evaluateJavascript(js, null);
@@ -592,14 +639,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void emitTokenToWeb(String token) {
-        if (webView == null || TextUtils.isEmpty(token)) return;
+        if (webView == null || TextUtils.isEmpty(token) || !isTrustedCurrentOrigin()) return;
         String js = "window.__onFatureAquiNativePushToken && window.__onFatureAquiNativePushToken("
                 + JSONObject.quote(token) + ");";
         webView.evaluateJavascript(js, null);
     }
 
     private void emitPermissionResultToWeb(String state, String token) {
-        if (webView == null) return;
+        if (webView == null || !isTrustedCurrentOrigin()) return;
         String js = "window.__onFatureAquiNativePermResult && window.__onFatureAquiNativePermResult("
                 + JSONObject.quote(state) + "," + JSONObject.quote(token == null ? "" : token) + ");";
         webView.evaluateJavascript(js, null);
@@ -623,61 +670,140 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void saveDataOrBase64File(String dataUrl, String rawFilename, String rawMime) {
-        try {
-            String mimeType = TextUtils.isEmpty(rawMime) ? "application/pdf" : rawMime;
-            String base64Part = dataUrl;
-            int commaIdx = dataUrl.indexOf(",");
-            if (dataUrl.startsWith("data:") && commaIdx > 0) {
-                String meta = dataUrl.substring(5, commaIdx);
-                int semi = meta.indexOf(";");
-                if (semi > 0) {
-                    mimeType = meta.substring(0, semi);
-                }
-                base64Part = dataUrl.substring(commaIdx + 1);
-            }
-
-            byte[] bytes = Base64.decode(base64Part, Base64.DEFAULT);
-            String filename = sanitizeFilename(rawFilename, mimeType);
-
-            File exportDir = new File(getCacheDir(), "exports");
-            if (!exportDir.exists() && !exportDir.mkdirs()) {
-                return;
-            }
-            File cachedFile = new File(exportDir, filename);
-            try (FileOutputStream fos = new FileOutputStream(cachedFile)) {
-                fos.write(bytes);
-                fos.flush();
-            }
-
-            saveCopyToPublicDownloads(bytes, filename, mimeType);
-
-            Uri contentUri = FileProvider.getUriForFile(
-                    this, getPackageName() + ".fileprovider", cachedFile);
-            showFileActionDialog(contentUri, filename, mimeType);
-        } catch (Exception e) {
-            Toast.makeText(this, "Erro ao guardar documento: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        if (TextUtils.isEmpty(dataUrl)) {
+            Toast.makeText(this, "Conteúdo de ficheiro vazio para transferência.", Toast.LENGTH_SHORT).show();
+            return;
         }
+        downloadExecutor.execute(() -> {
+            try {
+                String mimeType = TextUtils.isEmpty(rawMime) ? "application/pdf" : rawMime;
+                String base64Part = dataUrl;
+                int commaIdx = dataUrl.indexOf(",");
+                if (dataUrl.startsWith("data:") && commaIdx > 0) {
+                    String meta = dataUrl.substring(5, commaIdx);
+                    int semi = meta.indexOf(";");
+                    if (semi > 0) {
+                        mimeType = meta.substring(0, semi);
+                    }
+                    base64Part = dataUrl.substring(commaIdx + 1);
+                }
+
+                byte[] bytes = Base64.decode(base64Part, Base64.DEFAULT);
+                String filename = sanitizeFilename(rawFilename, mimeType);
+
+                File exportDir = new File(getCacheDir(), "exports");
+                if (!exportDir.exists() && !exportDir.mkdirs()) {
+                    throw new IllegalStateException("Não foi possível criar diretório temporário.");
+                }
+                File cachedFile = new File(exportDir, filename);
+                try (FileOutputStream fos = new FileOutputStream(cachedFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                boolean savedToPublic = saveCopyToPublicDownloads(bytes, filename, mimeType);
+                Uri contentUri = FileProvider.getUriForFile(
+                        this, getPackageName() + ".fileprovider", cachedFile);
+
+                final String finalMime = mimeType;
+                final String finalName = filename;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    postDownloadSystemNotification(contentUri, finalName, finalMime);
+                    Toast.makeText(
+                            this,
+                            savedToPublic
+                                    ? finalName + " guardado em Transferências/FatureAqui."
+                                    : finalName + " pronto.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                    showFileActionDialog(contentUri, finalName, finalMime);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Erro ao guardar documento: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
     }
 
-    private void saveCopyToPublicDownloads(byte[] bytes, String filename, String mimeType) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+    private boolean saveCopyToPublicDownloads(byte[] bytes, String filename, String mimeType) {
         try {
-            ContentResolver resolver = getContentResolver();
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
-            values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
-            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FatureAqui");
-            Uri inserted = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (inserted != null) {
-                try (OutputStream os = resolver.openOutputStream(inserted)) {
-                    if (os != null) {
-                        os.write(bytes);
-                        os.flush();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+                values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FatureAqui");
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri inserted = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (inserted != null) {
+                    try (OutputStream os = resolver.openOutputStream(inserted)) {
+                        if (os != null) {
+                            os.write(bytes);
+                            os.flush();
+                        }
                     }
+                    values.clear();
+                    values.put(MediaStore.Downloads.IS_PENDING, 0);
+                    resolver.update(inserted, values, null, null);
+                    return true;
+                }
+            } else {
+                File downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                File targetDir = new File(downloadsRoot, "FatureAqui");
+                if (targetDir.exists() || targetDir.mkdirs()) {
+                    File outFile = new File(targetDir, filename);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    return true;
                 }
             }
         } catch (Exception ignored) {
             // File remains accessible via FileProvider cache for viewing/sharing
+        }
+        return false;
+    }
+
+    private void postDownloadSystemNotification(Uri fileUri, String filename, String mimeType) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        }
+        try {
+            Intent openIntent = new Intent(Intent.ACTION_VIEW);
+            openIntent.setDataAndType(fileUri, mimeType);
+            openIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+
+            PendingIntent pendingIntent = PendingIntent.getActivity(
+                    this,
+                    (int) (System.currentTimeMillis() & 0x7fffffff),
+                    Intent.createChooser(openIntent, "Abrir documento"),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(this, FatureAquiApp.CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_fatureaqui)
+                    .setLargeIcon(BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher))
+                    .setColor(ContextCompat.getColor(this, R.color.colorPrimary))
+                    .setContentTitle("Transferência concluída")
+                    .setContentText(filename + " · Toque para abrir")
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setContentIntent(pendingIntent);
+
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.notify((int) (System.currentTimeMillis() & 0x7fffffff), builder.build());
+            }
+        } catch (Exception ignored) {
+            // File dialog remains shown
         }
     }
 
@@ -712,6 +838,8 @@ public class MainActivity extends AppCompatActivity {
         if (!clean.contains(".")) {
             if (mime.contains("wordprocessingml") || mime.contains("msword")) {
                 clean += ".docx";
+            } else if (mime.contains("spreadsheetml") || mime.contains("excel")) {
+                clean += ".xlsx";
             } else if (mime.contains("csv")) {
                 clean += ".csv";
             } else {
@@ -728,18 +856,25 @@ public class MainActivity extends AppCompatActivity {
     private class NativeBridge {
         @JavascriptInterface
         public String getNotificationPermissionState() {
+            if (!trustedOriginActive) return "denied";
             return getNativePermissionState();
         }
 
         @JavascriptInterface
         public String getFcmToken() {
-            runOnUiThread(MainActivity.this::refreshFcmTokenAsync);
+            if (!trustedOriginActive) return "";
+            runOnUiThread(() -> {
+                if (isTrustedCurrentOrigin()) {
+                    refreshFcmTokenAsync();
+                }
+            });
             return lastFcmToken == null ? "" : lastFcmToken;
         }
 
         @JavascriptInterface
         public void requestNotificationPermission() {
             runOnUiThread(() -> {
+                if (!isTrustedCurrentOrigin()) return;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     getSharedPreferences(FatureAquiFirebaseMessagingService.PREFS_NAME, MODE_PRIVATE)
                             .edit()
@@ -759,12 +894,28 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void saveDownloadedFile(String dataUrl, String filename, String mimeType) {
-            runOnUiThread(() -> saveDataOrBase64File(dataUrl, filename, mimeType));
+            runOnUiThread(() -> {
+                if (!isTrustedCurrentOrigin()) return;
+                saveDataOrBase64File(dataUrl, filename, mimeType);
+            });
+        }
+
+        @JavascriptInterface
+        public void reportDownloadError(String message) {
+            runOnUiThread(() -> {
+                if (!isTrustedCurrentOrigin()) return;
+                Toast.makeText(
+                        MainActivity.this,
+                        "Não foi possível transferir o ficheiro: " + message,
+                        Toast.LENGTH_LONG
+                ).show();
+            });
         }
 
         @JavascriptInterface
         public void printPage() {
             runOnUiThread(() -> {
+                if (!isTrustedCurrentOrigin()) return;
                 PrintManager printManager = (PrintManager) getSystemService(PRINT_SERVICE);
                 if (printManager == null || webView == null) return;
                 PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter("FatureAqui Documento");
@@ -775,6 +926,7 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void playSystemSound() {
             runOnUiThread(() -> {
+                if (!isTrustedCurrentOrigin()) return;
                 try {
                     Uri notification = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
                     Ringtone ringtone = RingtoneManager.getRingtone(getApplicationContext(), notification);

@@ -395,6 +395,8 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({
         vapidPublicKey,
+        vapidPrivateConfigured: Boolean(vapidPrivateJwk.trim()),
+        webpushConfigured: Boolean(vapidPublicKey.trim() && vapidPrivateJwk.trim()),
         firebaseProjectId: "fature-aqui-36be3",
         fcmConfigured: Boolean(firebaseSaRaw.trim()),
       }),
@@ -492,20 +494,36 @@ serve(async (req) => {
     }
 
     if (subscriptions.length === 0) {
-      return new Response(JSON.stringify({ sent: 0, subscriptions: 0 }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          sent: 0,
+          failed: 0,
+          deactivated: 0,
+          total: 0,
+          subscriptions: 0,
+          fcmConfigured: Boolean(firebaseSaRaw.trim()),
+          webpushConfigured: Boolean(vapidPublicKey.trim() && vapidPrivateJwk.trim()),
+          diagnostics: ["no_active_subscriptions"],
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
     }
 
     let firebaseSa: ServiceAccountJson | null = null;
     let fcmAccessToken = "";
+    const diagnostics = new Set<string>();
     if (firebaseSaRaw.trim() && subscriptions.some((s) => s.provider === "fcm")) {
       try {
         firebaseSa = JSON.parse(firebaseSaRaw) as ServiceAccountJson;
         fcmAccessToken = await getFirebaseAccessToken(firebaseSa);
       } catch (e) {
         console.error("Failed to initialize Firebase FCM v1 auth:", e);
+        diagnostics.add(
+          `firebase_auth_error:${e instanceof Error ? e.message.slice(0, 120) : "unknown"}`,
+        );
       }
+    } else if (subscriptions.some((s) => s.provider === "fcm") && !firebaseSaRaw.trim()) {
+      diagnostics.add("missing_firebase_service_account");
     }
 
     const expiredIds: string[] = [];
@@ -537,17 +555,22 @@ serve(async (req) => {
             if (sub.provider === "webpush") {
               if (!vapidPublicKey || !vapidPrivateJwk) {
                 failedCount++;
+                diagnostics.add("missing_vapid_keys");
                 return;
               }
               const res = await sendWebPush(sub, webPayload, vapidPublicKey, vapidPrivateJwk, vapidSubject);
               if (res.ok) sentCount++;
               else {
                 failedCount++;
+                if (res.error) diagnostics.add(res.error.slice(0, 140));
                 if (res.expired) expiredIds.push(sub.id);
               }
             } else if (sub.provider === "fcm") {
               if (!firebaseSa || !fcmAccessToken) {
                 failedCount++;
+                diagnostics.add(
+                  firebaseSaRaw.trim() ? "firebase_token_unavailable" : "missing_firebase_service_account",
+                );
                 return;
               }
               const res = await sendFcmPush(sub, firebaseSa, fcmAccessToken, {
@@ -562,11 +585,13 @@ serve(async (req) => {
               if (res.ok) sentCount++;
               else {
                 failedCount++;
+                if (res.error) diagnostics.add(res.error.slice(0, 140));
                 if (res.expired) expiredIds.push(sub.id);
               }
             }
           } catch (err) {
             failedCount++;
+            diagnostics.add(err instanceof Error ? err.message.slice(0, 140) : "dispatch_error");
             console.error("Push dispatch error for sub", sub.id, err);
           }
         }),
@@ -586,6 +611,9 @@ serve(async (req) => {
         failed: failedCount,
         deactivated: expiredIds.length,
         total: subscriptions.length,
+        fcmConfigured: Boolean(firebaseSaRaw.trim()),
+        webpushConfigured: Boolean(vapidPublicKey.trim() && vapidPrivateJwk.trim()),
+        diagnostics: Array.from(diagnostics),
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );

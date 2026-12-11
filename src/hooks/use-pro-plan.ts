@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
+import { usePainelContext } from "@/hooks/use-painel-context";
 
 export function useProPlan() {
   const { user } = useAuth();
+  const { data: painelCtx, isLoading: isLoadingCtx } = usePainelContext();
 
-  // Fetch company
-  const { data: company, isLoading: isLoadingCompany } = useQuery({
+  const { data: ownedCompany, isLoading: isLoadingCompany } = useQuery({
     queryKey: ["company", user?.id],
     queryFn: async () => {
       if (!user) return null;
@@ -17,22 +18,25 @@ export function useProPlan() {
         .maybeSingle();
       return data;
     },
-    enabled: !!user,
+    enabled: !!user && !painelCtx?.company,
   });
 
-  // Fetch subscription
+  const company = painelCtx?.company || ownedCompany;
+  const subTargetUserId = company?.user_id || user?.id;
+
+  // Fetch subscription against company owner
   const { data: subscription, isLoading: isLoadingSub } = useQuery({
-    queryKey: ["subscription", user?.id],
+    queryKey: ["subscription", subTargetUserId],
     queryFn: async () => {
-      if (!user) return null;
+      if (!subTargetUserId) return null;
       const { data } = await supabase
         .from("subscriptions")
         .select("*")
-        .eq("user_id", user.id)
+        .eq("user_id", subTargetUserId)
         .maybeSingle();
       return data;
     },
-    enabled: !!user,
+    enabled: !!subTargetUserId,
   });
 
   // Fetch system settings for trial days
@@ -81,6 +85,6 @@ export function useProPlan() {
     daysLeft,
     subscription,
     company,
-    isLoading: isLoadingCompany || isLoadingSub,
+    isLoading: isLoadingCtx || isLoadingCompany || isLoadingSub,
   };
 }

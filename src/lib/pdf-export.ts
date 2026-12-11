@@ -1,4 +1,5 @@
 import type jsPDF from "jspdf";
+import { saveJsPdfDownload } from "@/lib/native-download";
 
 const A4_WIDTH_MM = 210;
 const A4_HEIGHT_MM = 297;
@@ -258,7 +259,7 @@ export async function exportPagesToPdf(pageElements: HTMLElement[], filename: st
     });
 
     const cleanFilename = filename.endsWith(".pdf") ? filename : `${filename}.pdf`;
-    pdf.save(cleanFilename);
+    await saveJsPdfDownload(pdf, cleanFilename);
     return true;
   } catch (err) {
     console.error("Failed to generate PDF:", err);

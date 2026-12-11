@@ -30,6 +30,7 @@ function PainelLayout() {
   const [isBlocked, setIsBlocked] = useState(false);
   const [blockReason, setBlockReason] = useState("");
   const [company, setCompany] = useState<Company | null>(null);
+  const [isHrOnlyAccount, setIsHrOnlyAccount] = useState(false);
   const initializedUserIdRef = useRef<string | null>(null);
 
   useRealtimeNotificationEffects(company?.id, false);
@@ -53,30 +54,48 @@ function PainelLayout() {
       }
       initializedUserIdRef.current = user.id;
 
-      // 1. Fetch Company, Global Settings & Subscription in parallel to eliminate sequential waterfalls
-      const [companyRes, settingsRes, subscriptionRes] = await Promise.all([
-        supabase
-          .from("companies")
-          .select("*")
-          .eq("user_id", user.id)
-          .maybeSingle(),
+      // 1. Resolve Company via unified HR/Owner RPC first (never create duplicate companies for HR logins)
+      let painelCtx: { role?: string; company?: Company | null; hr_profile?: unknown } | null = null;
+      try {
+        const { data: rpcCtx, error: rpcErr } = await supabase.rpc("get_my_painel_context");
+        if (!rpcErr && rpcCtx) {
+          painelCtx = rpcCtx as { role?: string; company?: Company | null; hr_profile?: unknown };
+        }
+      } catch {
+        // Fallback when migration 0041 is not yet applied
+      }
+
+      const [companyRes, settingsRes] = await Promise.all([
+        painelCtx?.company
+          ? Promise.resolve({ data: painelCtx.company, error: null })
+          : supabase
+              .from("companies")
+              .select("*")
+              .eq("user_id", user.id)
+              .maybeSingle(),
         supabase
           .from("system_settings")
           .select("*")
           .eq("id", "00000000-0000-0000-0000-000000000001")
           .maybeSingle(),
-        supabase
-          .from("subscriptions")
-          .select("*")
-          .eq("user_id", user.id)
-          .maybeSingle(),
       ]);
+
+      const hrAccountMode = painelCtx?.role === "hr_manager";
+      setIsHrOnlyAccount(hrAccountMode);
 
       let company = companyRes.data;
       const settings = settingsRes.data;
+
+      // Subscription is checked against the company owner account
+      const targetSubUserId = company?.user_id || user.id;
+      const subscriptionRes = await supabase
+        .from("subscriptions")
+        .select("*")
+        .eq("user_id", targetSubUserId)
+        .maybeSingle();
       const subscription = subscriptionRes.data;
 
-      if (!company && !companyRes.error) {
+      if (!company && !companyRes.error && !hrAccountMode) {
         const { data: newCompany } = await supabase.from("companies").insert({
           user_id: user.id,
           name: user.user_metadata?.full_name ? `Empresa de ${user.user_metadata.full_name.split(' ')[0]}` : "A Minha Empresa",
@@ -110,6 +129,9 @@ function PainelLayout() {
       // Warm shared React Query caches so child pages & AppSidebar mount instantly without re-fetching
       if (company) {
         queryClient.setQueryData(["company", user.id], company);
+        if (painelCtx) {
+          queryClient.setQueryData(["painel-context", user.id], painelCtx);
+        }
       }
       if (settings) {
         queryClient.setQueryData(["system-settings"], settings);
@@ -213,13 +235,21 @@ function PainelLayout() {
 
   // Enforcement (Redirecionamento)
   useEffect(() => {
-    if (isBlocked && !initializing) {
+    if (initializing) return;
+    if (isHrOnlyAccount) {
+      const hrAllowed = ["/painel/rh", "/painel/suporte", "/painel/contratos"];
+      if (!hrAllowed.some((p) => location.pathname.startsWith(p))) {
+        navigate({ to: "/painel/rh" });
+      }
+      return;
+    }
+    if (isBlocked) {
       const allowedPaths = ["/painel/assinatura", "/painel/suporte", "/painel/definicoes"];
       if (!allowedPaths.includes(location.pathname)) {
         navigate({ to: "/painel/assinatura" });
       }
     }
-  }, [isBlocked, initializing, location.pathname, navigate]);
+  }, [isBlocked, isHrOnlyAccount, initializing, location.pathname, navigate]);
 
   if (loading || initializing) {
     return (

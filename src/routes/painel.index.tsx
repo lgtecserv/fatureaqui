@@ -38,9 +38,16 @@ import { useTranslation } from "react-i18next";
 import {
   buildFinancialChartSeries,
   computeFinancialMetrics,
+  computeRangeFinancialMetrics,
   getEffectiveDocumentStatus,
   type ChartPeriod,
 } from "@/lib/utils/financialMetrics";
+import { PeriodFilterBar } from "@/components/period-filter-bar";
+import {
+  computePeriodRange,
+  createInitialPeriodFilter,
+  type PeriodFilterState,
+} from "@/lib/period-filter";
 import { InvoiceViewModal } from "@/components/invoice-view-modal";
 import { OnboardingChecklist } from "@/components/onboarding-checklist";
 import { WhatsappBanner } from "@/components/whatsapp-banner";
@@ -83,6 +90,9 @@ function DashboardPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const [chartPeriod, setChartPeriod] = useState<ChartPeriod>("year");
+  const [periodFilter, setPeriodFilter] = useState<PeriodFilterState>(() =>
+    createInitialPeriodFilter("monthly"),
+  );
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
 
   const { data: company } = useQuery({
@@ -134,7 +144,20 @@ function DashboardPage() {
     enabled: !!company,
   });
 
+  const periodRange = useMemo(() => computePeriodRange(periodFilter), [periodFilter]);
   const metrics = useMemo(() => computeFinancialMetrics(documents), [documents]);
+  const rangeMetrics = useMemo(
+    () =>
+      computeRangeFinancialMetrics(
+        documents,
+        metrics,
+        periodRange.startIso,
+        periodRange.endIso,
+        periodRange.prevStartIso,
+        periodRange.prevEndIso,
+      ),
+    [documents, metrics, periodRange],
+  );
   const salesData = useMemo(
     () => buildFinancialChartSeries(documents, chartPeriod),
     [documents, chartPeriod],
@@ -142,38 +165,42 @@ function DashboardPage() {
 
   const kpis = [
     {
-      label: t("dashboard.earned_month"),
-      value: MT(metrics.earnedMonth),
-      caption: `Hoje: ${MT(metrics.earnedToday)} · Recibos (RC) + VD`,
-      delta: metrics.earnedDeltaPct,
-      positive: metrics.earnedDeltaPct >= 0,
+      label: periodFilter.preset === "monthly" ? t("dashboard.earned_month") : `Ganho Real (${periodRange.shortLabel})`,
+      value: MT(rangeMetrics.earned),
+      caption: `${periodRange.label} · Recibos (RC) + VD`,
+      delta: periodRange.isFiltered ? rangeMetrics.earnedDeltaPct : null,
+      comparisonLabel: periodRange.comparisonLabel,
+      positive: rangeMetrics.earnedDeltaPct >= 0,
       highlight: true,
       icon: Wallet,
     },
     {
-      label: t("dashboard.debt"),
-      value: MT(metrics.pendingTotal),
-      caption: `${metrics.pendingCount} ${metrics.pendingCount === 1 ? "fatura aguarda recibo" : "faturas aguardam recibo"}`,
+      label: periodRange.isFiltered ? `Por Receber (${periodRange.shortLabel})` : t("dashboard.debt"),
+      value: MT(periodRange.isFiltered ? rangeMetrics.pendingTotal : metrics.pendingTotal),
+      caption: `${periodRange.isFiltered ? rangeMetrics.pendingCount : metrics.pendingCount} ${(periodRange.isFiltered ? rangeMetrics.pendingCount : metrics.pendingCount) === 1 ? "fatura aguarda recibo" : "faturas aguardam recibo"}`,
       delta: null as number | null,
-      positive: metrics.pendingTotal === 0,
+      comparisonLabel: periodRange.comparisonLabel,
+      positive: (periodRange.isFiltered ? rangeMetrics.pendingTotal : metrics.pendingTotal) === 0,
       highlight: false,
       icon: CircleDot,
     },
     {
-      label: t("dashboard.invoiced_month"),
-      value: MT(metrics.invoicedMonth),
-      caption: `${metrics.ftCountMonth} ${metrics.ftCountMonth === 1 ? "fatura emitida" : "faturas emitidas"} · não é ganho até recibo`,
-      delta: metrics.invoicedDeltaPct,
-      positive: metrics.invoicedDeltaPct >= 0,
+      label: periodFilter.preset === "monthly" ? t("dashboard.invoiced_month") : `Faturado (${periodRange.shortLabel})`,
+      value: MT(rangeMetrics.invoiced),
+      caption: `${rangeMetrics.ftCount} ${rangeMetrics.ftCount === 1 ? "fatura emitida" : "faturas emitidas"} · não é ganho até recibo`,
+      delta: periodRange.isFiltered ? rangeMetrics.invoicedDeltaPct : null,
+      comparisonLabel: periodRange.comparisonLabel,
+      positive: rangeMetrics.invoicedDeltaPct >= 0,
       highlight: false,
       icon: FileText,
     },
     {
-      label: t("dashboard.active_clients"),
-      value: num(metrics.activeClientsMonth),
-      caption: "Clientes com movimento no mês",
-      delta: metrics.activeClientsDeltaPct,
-      positive: metrics.activeClientsDeltaPct >= 0,
+      label: periodFilter.preset === "monthly" ? t("dashboard.active_clients") : `Clientes (${periodRange.shortLabel})`,
+      value: num(rangeMetrics.activeClients),
+      caption: `Clientes com movimento (${periodRange.shortLabel})`,
+      delta: periodRange.isFiltered ? rangeMetrics.activeClientsDeltaPct : null,
+      comparisonLabel: periodRange.comparisonLabel,
+      positive: rangeMetrics.activeClientsDeltaPct >= 0,
       highlight: false,
       icon: Users,
     },
@@ -212,6 +239,9 @@ function DashboardPage() {
             {t("dashboard.last_sent")} 09:14
           </span>
         </div>
+
+        {/* Filtro temporal (Diário / Semanal / Mensal / Anual) */}
+        <PeriodFilterBar value={periodFilter} onChange={setPeriodFilter} />
 
         {/* KPIs */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -271,7 +301,7 @@ function DashboardPage() {
                       <span className={k.positive ? "text-primary" : "text-destructive"}>
                         {k.delta > 0 ? `+${k.delta}` : k.delta}%
                       </span>
-                      <span className="text-muted-foreground">{t("dashboard.vs_last_month")}</span>
+                      <span className="text-muted-foreground">{k.comparisonLabel}</span>
                     </div>
                   )}
                 </div>

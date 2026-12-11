@@ -53,11 +53,11 @@ public class FatureAquiFirebaseMessagingService extends FirebaseMessagingService
             }
         }
 
-        String targetUrl = path.startsWith("http") ? path : "https://www.fatureaqui.com" + path;
+        String targetUrl = TrustedAppUrlValidator.buildTrustedUrlFromNotificationPath(path);
         Intent intent = new Intent(this, MainActivity.class);
+        intent.setPackage(getPackageName());
         intent.setAction(Intent.ACTION_VIEW);
         intent.setData(Uri.parse(targetUrl));
-        intent.putExtra("url", path);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
 
         PendingIntent pendingIntent = PendingIntent.getActivity(
