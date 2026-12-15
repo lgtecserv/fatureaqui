@@ -81,7 +81,7 @@ function AdminPlanosPage() {
     business_plan_description:
       "Gestão empresarial completa com Recursos Humanos, Contratos Jurídicos (IA) e recursos exclusivos.",
     business_plan_features: DEFAULT_BUSINESS_FEATURES,
-    business_modules: ["hr", "contracts_ai"],
+    business_modules: ["hr", "contracts_ai", "finance"],
     mpesa_number: "",
     mpesa_name: "",
     emola_number: "",
@@ -117,7 +117,11 @@ function AdminPlanosPage() {
         settings.business_plan_features,
         DEFAULT_BUSINESS_FEATURES,
       ),
-      business_modules: normalizeFeatureList(settings.business_modules, ["hr", "contracts_ai"]),
+      business_modules: normalizeFeatureList(settings.business_modules, [
+        "hr",
+        "contracts_ai",
+        "finance",
+      ]),
       mpesa_number: settings.mpesa_number || "",
       mpesa_name: settings.mpesa_name || "",
       emola_number: settings.emola_number || "",

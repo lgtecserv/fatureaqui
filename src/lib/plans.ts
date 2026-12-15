@@ -3,7 +3,7 @@
 // ============================================================
 
 export type PlanTier = "free" | "pro" | "business";
-export type BusinessModuleKey = "hr" | "contracts_ai" | (string & {});
+export type BusinessModuleKey = "hr" | "contracts_ai" | "finance" | (string & {});
 
 export interface BusinessModuleMeta {
   key: BusinessModuleKey;
@@ -23,6 +23,12 @@ export const BUSINESS_MODULE_CATALOG: BusinessModuleMeta[] = [
     label: "Contratos & Acordos (IA)",
     description:
       "Assistente jurídico moçambicano (Lei n.º 13/2023) com entrevista interativa, PDF 4K e exportação Word (.docx).",
+  },
+  {
+    key: "finance",
+    label: "Departamento de Finanças & Estado",
+    description:
+      "Fluxo de caixa, despesas com IVA dedutível/retenções e geração automática de mapas fiscais para AT/INSS (IVA, ISPC, IRPS, INSS) com perfil opcional.",
   },
 ];
 
@@ -217,7 +223,7 @@ export function computePlanAccess(
 
   const businessModules = normalizeFeatureList(
     settings?.business_modules,
-    ["hr", "contracts_ai"],
+    ["hr", "contracts_ai", "finance"],
   );
 
   const rawPlanType = normalizePlanTier(subscription?.plan_type);

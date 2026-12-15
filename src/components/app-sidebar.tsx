@@ -19,6 +19,13 @@ import {
   CalendarClock,
   FileSignature,
   UserCheck,
+  Landmark,
+  Receipt,
+  Wallet,
+  CalendarDays,
+  FileCheck2,
+  ArrowDownUp,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,6 +40,9 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
 } from "@/components/ui/sidebar";
 
 interface SidebarNavItem {
@@ -69,6 +79,13 @@ const mainItems: SidebarNavItem[] = [
     title: "Recursos Humanos",
     url: "/painel/rh",
     icon: UserCheck,
+    requiresPlan: "business",
+  },
+  {
+    translationKey: "sidebar.finance",
+    title: "Finanças",
+    url: "/painel/financas",
+    icon: Landmark,
     requiresPlan: "business",
   },
   {
@@ -113,6 +130,36 @@ const bottomItems: SidebarNavItem[] = [
     url: "/painel/definicoes",
     icon: Settings,
   },
+];
+
+interface SubNavEntry {
+  title: string;
+  url: string;
+  icon: LucideIcon;
+  exact?: boolean;
+  salaryRestricted?: boolean;
+}
+
+const hrSubItems: SubNavEntry[] = [
+  { title: "Painel Visual & Alertas", url: "/painel/rh", icon: LayoutDashboard, exact: true },
+  { title: "Colaboradores", url: "/painel/rh/colaboradores", icon: Users },
+  {
+    title: "Folha Salarial",
+    url: "/painel/rh/folha-salarial",
+    icon: Wallet,
+    salaryRestricted: true,
+  },
+  { title: "Férias & Faltas", url: "/painel/rh/ferias", icon: CalendarDays },
+  { title: "Docs & Conformidade", url: "/painel/rh/documentos", icon: FileCheck2 },
+  { title: "Excel & Google Sheets", url: "/painel/rh/planilhas", icon: ArrowDownUp },
+  { title: "Segurança & Senhas", url: "/painel/rh/seguranca", icon: ShieldCheck },
+];
+
+const financeSubItems: SubNavEntry[] = [
+  { title: "Painel Financeiro", url: "/painel/financas", icon: LayoutDashboard, exact: true },
+  { title: "Despesas & IVA Dedutível", url: "/painel/financas/despesas", icon: Receipt },
+  { title: "Mapas ao Estado (AT/INSS)", url: "/painel/financas/impostos", icon: Landmark },
+  { title: "Segurança & Senhas", url: "/painel/financas/seguranca", icon: ShieldCheck },
 ];
 
 import { useTranslation } from "react-i18next";
@@ -170,16 +217,55 @@ export function AppSidebar() {
   } = useProPlan();
   const company = painelCtx?.company || resolvedCompany;
   const isHrOnlyAccount = painelCtx?.role === "hr_manager";
+  const isFinanceOnlyAccount = painelCtx?.role === "finance_manager";
+  const hrProfile = painelCtx?.hr_profile || null;
+  const financeProfile = painelCtx?.finance_profile || null;
 
-  const visibleMainItems = isHrOnlyAccount
-    ? mainItems.filter((i) => i.url === "/painel/rh" || i.url === "/painel/contratos")
-    : mainItems;
-  const visibleBottomItems = isHrOnlyAccount
-    ? bottomItems.filter((i) => i.url === "/painel/suporte")
-    : bottomItems;
+  const isHrStrictLockedOwner =
+    !isHrOnlyAccount &&
+    Boolean(hrProfile?.strict_hr_only && (hrProfile?.is_active || hrProfile?.hr_user_id));
+  const isFinanceStrictLockedOwner =
+    !isFinanceOnlyAccount &&
+    Boolean(
+      financeProfile?.strict_finance_only &&
+        (financeProfile?.is_active || financeProfile?.finance_user_id),
+    );
+  const canHrViewSalaries =
+    isHrOnlyAccount ||
+    !hrProfile?.is_active ||
+    (!hrProfile.strict_hr_only && !hrProfile.restrict_salary_to_hr);
 
-  const isActive = (path: string) =>
-    path === "/painel" ? currentPath === path : currentPath.startsWith(path);
+  const dedicatedRoleItems: SidebarNavItem[] | null = isHrOnlyAccount
+    ? [
+        ...hrSubItems
+          .filter((s) => !s.salaryRestricted || canHrViewSalaries)
+          .map((s) => ({
+            translationKey: s.url,
+            title: s.title,
+            url: s.url,
+            icon: s.icon,
+            requiresPlan: "business" as const,
+          })),
+        mainItems.find((i) => i.url === "/painel/contratos")!,
+      ]
+    : isFinanceOnlyAccount
+      ? financeSubItems.map((s) => ({
+          translationKey: s.url,
+          title: s.title,
+          url: s.url,
+          icon: s.icon,
+          requiresPlan: "business" as const,
+        }))
+      : null;
+
+  const visibleMainItems = dedicatedRoleItems || mainItems;
+  const visibleBottomItems =
+    isHrOnlyAccount || isFinanceOnlyAccount
+      ? bottomItems.filter((i) => i.url === "/painel/suporte")
+      : bottomItems;
+
+  const isActive = (path: string, exact = false) =>
+    exact || path === "/painel" ? currentPath === path : currentPath.startsWith(path);
 
   const isLockedItem = (item: SidebarNavItem) => {
     if (item.requiresPlan === "business") return !hasBusinessAccess;
@@ -206,40 +292,80 @@ export function AppSidebar() {
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {visibleMainItems.map((item) => (
-                <SidebarMenuItem key={item.url}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={isActive(item.url)}
-                    tooltip={item.title}
-                    className="h-10 rounded-lg data-[active=true]:bg-primary-soft data-[active=true]:text-primary-soft-foreground data-[active=true]:font-semibold"
-                  >
-                    <Link
-                      to={item.isBeta ? currentPath : item.url}
-                      onClick={(e) => {
-                        if (item.isBeta) {
-                          e.preventDefault();
-                          toast.info("Funcionalidade em desenvolvimento. Disponível em breve!");
-                        }
-                      }}
-                      className="flex items-center justify-between w-full"
+              {visibleMainItems.map((item) => {
+                const subEntries =
+                  !dedicatedRoleItems &&
+                  item.url === "/painel/rh" &&
+                  !isHrStrictLockedOwner &&
+                  hasBusinessAccess &&
+                  currentPath.startsWith("/painel/rh")
+                    ? hrSubItems.filter((s) => !s.salaryRestricted || canHrViewSalaries)
+                    : !dedicatedRoleItems &&
+                        item.url === "/painel/financas" &&
+                        !isFinanceStrictLockedOwner &&
+                        hasBusinessAccess &&
+                        currentPath.startsWith("/painel/financas")
+                      ? financeSubItems
+                      : null;
+
+                const exactMatch =
+                  Boolean(dedicatedRoleItems) &&
+                  (item.url === "/painel/rh" || item.url === "/painel/financas");
+
+                return (
+                  <SidebarMenuItem key={item.url}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive(item.url, exactMatch)}
+                      tooltip={item.title}
+                      className="h-10 rounded-lg data-[active=true]:bg-primary-soft data-[active=true]:text-primary-soft-foreground data-[active=true]:font-semibold"
                     >
-                      <div className="flex items-center gap-2">
-                        <item.icon className="h-4 w-4" />
-                        <span>{t(item.translationKey, item.title)}</span>
-                      </div>
-                      {item.isBeta && (
-                        <span className="text-[9px] font-bold uppercase tracking-wider bg-amber/20 text-amber-700 px-1.5 py-0.5 rounded-full shrink-0 group-data-[collapsible=icon]:hidden">
-                          {t("sidebar.soon")}
-                        </span>
-                      )}
-                      {isLockedItem(item) && (
-                        <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                      )}
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
+                      <Link
+                        to={item.isBeta ? currentPath : item.url}
+                        onClick={(e) => {
+                          if (item.isBeta) {
+                            e.preventDefault();
+                            toast.info("Funcionalidade em desenvolvimento. Disponível em breve!");
+                          }
+                        }}
+                        className="flex items-center justify-between w-full"
+                      >
+                        <div className="flex items-center gap-2">
+                          <item.icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{t(item.translationKey, item.title)}</span>
+                        </div>
+                        {item.isBeta && (
+                          <span className="text-[9px] font-bold uppercase tracking-wider bg-amber/20 text-amber-700 px-1.5 py-0.5 rounded-full shrink-0 group-data-[collapsible=icon]:hidden">
+                            {t("sidebar.soon")}
+                          </span>
+                        )}
+                        {isLockedItem(item) && (
+                          <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                        )}
+                      </Link>
+                    </SidebarMenuButton>
+
+                    {subEntries && subEntries.length > 0 && (
+                      <SidebarMenuSub>
+                        {subEntries.map((sub) => (
+                          <SidebarMenuSubItem key={sub.url}>
+                            <SidebarMenuSubButton
+                              asChild
+                              isActive={isActive(sub.url, sub.exact)}
+                              className="data-[active=true]:bg-primary-soft/70 data-[active=true]:text-primary-soft-foreground data-[active=true]:font-semibold"
+                            >
+                              <Link to={sub.url}>
+                                <sub.icon className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">{sub.title}</span>
+                              </Link>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        ))}
+                      </SidebarMenuSub>
+                    )}
+                  </SidebarMenuItem>
+                );
+              })}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -307,6 +433,8 @@ export function AppSidebar() {
             <span className="truncate text-xs text-muted-foreground">
               {isHrOnlyAccount ? (
                 <span className="font-semibold text-primary">Perfil RH Exclusivo</span>
+              ) : isFinanceOnlyAccount ? (
+                <span className="font-semibold text-primary">Perfil Finanças Exclusivo</span>
               ) : activePaidPlan === "business" ? (
                 <span className="font-semibold text-amber-700">
                   {t("sidebar.business_plan", { days: daysLeft })}

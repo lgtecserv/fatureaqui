@@ -29,7 +29,7 @@ export const FALLBACK_SYSTEM_SETTINGS: SystemSettings = {
     "Gestão empresarial completa com Recursos Humanos, Contratos Jurídicos (IA) e recursos exclusivos.",
   pro_plan_features: DEFAULT_PRO_FEATURES,
   business_plan_features: DEFAULT_BUSINESS_FEATURES,
-  business_modules: ["hr", "contracts_ai"],
+  business_modules: ["hr", "contracts_ai", "finance"],
 };
 
 let realtimeSubscriberCount = 0;

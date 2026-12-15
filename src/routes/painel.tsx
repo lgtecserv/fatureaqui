@@ -32,6 +32,8 @@ function PainelLayout() {
   const [company, setCompany] = useState<Company | null>(null);
   const [isHrOnlyAccount, setIsHrOnlyAccount] = useState(false);
   const [isHrPausedAccount, setIsHrPausedAccount] = useState(false);
+  const [isFinanceOnlyAccount, setIsFinanceOnlyAccount] = useState(false);
+  const [isFinancePausedAccount, setIsFinancePausedAccount] = useState(false);
   const initializedUserIdRef = useRef<string | null>(null);
 
   useRealtimeNotificationEffects(company?.id, false);
@@ -61,6 +63,7 @@ function PainelLayout() {
         is_paused?: boolean;
         company?: Company | null;
         hr_profile?: unknown;
+        finance_profile?: unknown;
       } | null = null;
       try {
         const { data: rpcCtx, error: rpcErr } = await supabase.rpc("get_my_painel_context");
@@ -70,15 +73,19 @@ function PainelLayout() {
             is_paused?: boolean;
             company?: Company | null;
             hr_profile?: unknown;
+            finance_profile?: unknown;
           };
         }
       } catch {
-        // Fallback when migration 0041/0042 is not yet applied
+        // Fallback when migration 0041/0045 is not yet applied
       }
 
       const metadataHrRole =
         user.user_metadata?.account_role === "hr_manager" ||
         Boolean(user.user_metadata?.hr_company_id);
+      const metadataFinanceRole =
+        user.user_metadata?.account_role === "finance_manager" ||
+        Boolean(user.user_metadata?.finance_company_id);
 
       const [companyRes, settingsRes] = await Promise.all([
         painelCtx?.company
@@ -95,10 +102,20 @@ function PainelLayout() {
           .maybeSingle(),
       ]);
 
-      const hrAccountMode = painelCtx?.role === "hr_manager" || (!companyRes.data && metadataHrRole);
-      const hrPausedMode = Boolean(painelCtx?.is_paused) || (metadataHrRole && !painelCtx?.company);
+      const hrAccountMode =
+        painelCtx?.role === "hr_manager" || (!companyRes.data && metadataHrRole);
+      const financeAccountMode =
+        painelCtx?.role === "finance_manager" || (!companyRes.data && metadataFinanceRole);
+      const hrPausedMode =
+        hrAccountMode &&
+        (Boolean(painelCtx?.is_paused) || (metadataHrRole && !painelCtx?.company));
+      const financePausedMode =
+        financeAccountMode &&
+        (Boolean(painelCtx?.is_paused) || (metadataFinanceRole && !painelCtx?.company));
       setIsHrOnlyAccount(hrAccountMode);
       setIsHrPausedAccount(hrPausedMode);
+      setIsFinanceOnlyAccount(financeAccountMode);
+      setIsFinancePausedAccount(financePausedMode);
 
       let company = companyRes.data;
       const settings = settingsRes.data;
@@ -112,7 +129,14 @@ function PainelLayout() {
         .maybeSingle();
       const subscription = subscriptionRes.data;
 
-      if (!company && !companyRes.error && !hrAccountMode && !metadataHrRole) {
+      if (
+        !company &&
+        !companyRes.error &&
+        !hrAccountMode &&
+        !metadataHrRole &&
+        !financeAccountMode &&
+        !metadataFinanceRole
+      ) {
         const { data: newCompany } = await supabase.from("companies").insert({
           user_id: user.id,
           name: user.user_metadata?.full_name ? `Empresa de ${user.user_metadata.full_name.split(' ')[0]}` : "A Minha Empresa",
@@ -267,13 +291,21 @@ function PainelLayout() {
       }
       return;
     }
+
+    if (isFinanceOnlyAccount) {
+      const financeAllowed = ["/painel/financas", "/painel/suporte"];
+      if (!financeAllowed.some((p) => location.pathname.startsWith(p))) {
+        navigate({ to: "/painel/financas" });
+      }
+      return;
+    }
     if (isBlocked) {
       const allowedPaths = ["/painel/assinatura", "/painel/suporte", "/painel/definicoes"];
       if (!allowedPaths.includes(location.pathname)) {
         navigate({ to: "/painel/assinatura" });
       }
     }
-  }, [isBlocked, isHrOnlyAccount, initializing, location.pathname, navigate]);
+  }, [isBlocked, isHrOnlyAccount, isFinanceOnlyAccount, initializing, location.pathname, navigate]);
 
   if (loading || initializing) {
     return (
@@ -293,16 +325,20 @@ function PainelLayout() {
     );
   }
 
-  if (isHrPausedAccount) {
+  if (isHrPausedAccount || isFinancePausedAccount) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-4">
         <div className="max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-soft space-y-4">
           <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-amber-500/15 text-amber-700">
             <ShieldAlertIcon />
           </div>
-          <h2 className="text-xl font-bold text-foreground">Perfil de RH Pausado</h2>
+          <h2 className="text-xl font-bold text-foreground">
+            {isFinancePausedAccount ? "Perfil de Finanças Pausado" : "Perfil de RH Pausado"}
+          </h2>
           <p className="text-sm text-muted-foreground">
-            O acesso desta conta de Recursos Humanos encontra-se temporariamente desativado pelo administrador da empresa.
+            {isFinancePausedAccount
+              ? "O acesso desta conta do Departamento de Finanças encontra-se temporariamente desativado pelo administrador da empresa."
+              : "O acesso desta conta de Recursos Humanos encontra-se temporariamente desativado pelo administrador da empresa."}
           </p>
           <button
             type="button"

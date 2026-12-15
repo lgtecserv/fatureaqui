@@ -30,6 +30,7 @@ import { Route as PainelProdutosRouteImport } from './routes/painel.produtos'
 import { Route as PainelPagamentosRouteImport } from './routes/painel.pagamentos'
 import { Route as PainelLotesRouteImport } from './routes/painel.lotes'
 import { Route as PainelFornecedoresRouteImport } from './routes/painel.fornecedores'
+import { Route as PainelFinancasRouteImport } from './routes/painel.financas'
 import { Route as PainelDefinicoesRouteImport } from './routes/painel.definicoes'
 import { Route as PainelContratosRouteImport } from './routes/painel.contratos'
 import { Route as PainelComunidadeRouteImport } from './routes/painel.comunidade'
@@ -47,7 +48,18 @@ import { Route as AdminFaturacaoRouteImport } from './routes/admin.faturacao'
 import { Route as AdminEmpresasRouteImport } from './routes/admin.empresas'
 import { Route as AdminConfiguracoesRouteImport } from './routes/admin.configuracoes'
 import { Route as AdminComunidadeRouteImport } from './routes/admin.comunidade'
+import { Route as PainelRhIndexRouteImport } from './routes/painel.rh.index'
+import { Route as PainelFinancasIndexRouteImport } from './routes/painel.financas.index'
 import { Route as PainelFacturacaoIndexRouteImport } from './routes/painel.facturacao.index'
+import { Route as PainelRhSegurancaRouteImport } from './routes/painel.rh.seguranca'
+import { Route as PainelRhPlanilhasRouteImport } from './routes/painel.rh.planilhas'
+import { Route as PainelRhFolhaSalarialRouteImport } from './routes/painel.rh.folha-salarial'
+import { Route as PainelRhFeriasRouteImport } from './routes/painel.rh.ferias'
+import { Route as PainelRhDocumentosRouteImport } from './routes/painel.rh.documentos'
+import { Route as PainelRhColaboradoresRouteImport } from './routes/painel.rh.colaboradores'
+import { Route as PainelFinancasSegurancaRouteImport } from './routes/painel.financas.seguranca'
+import { Route as PainelFinancasImpostosRouteImport } from './routes/painel.financas.impostos'
+import { Route as PainelFinancasDespesasRouteImport } from './routes/painel.financas.despesas'
 import { Route as PainelFacturacaoNovaRouteImport } from './routes/painel.facturacao.nova'
 
 const TermosRoute = TermosRouteImport.update({
@@ -155,6 +167,11 @@ const PainelFornecedoresRoute = PainelFornecedoresRouteImport.update({
   path: '/fornecedores',
   getParentRoute: () => PainelRoute,
 } as any)
+const PainelFinancasRoute = PainelFinancasRouteImport.update({
+  id: '/financas',
+  path: '/financas',
+  getParentRoute: () => PainelRoute,
+} as any)
 const PainelDefinicoesRoute = PainelDefinicoesRouteImport.update({
   id: '/definicoes',
   path: '/definicoes',
@@ -240,10 +257,65 @@ const AdminComunidadeRoute = AdminComunidadeRouteImport.update({
   path: '/comunidade',
   getParentRoute: () => AdminRoute,
 } as any)
+const PainelRhIndexRoute = PainelRhIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => PainelRhRoute,
+} as any)
+const PainelFinancasIndexRoute = PainelFinancasIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => PainelFinancasRoute,
+} as any)
 const PainelFacturacaoIndexRoute = PainelFacturacaoIndexRouteImport.update({
   id: '/facturacao/',
   path: '/facturacao/',
   getParentRoute: () => PainelRoute,
+} as any)
+const PainelRhSegurancaRoute = PainelRhSegurancaRouteImport.update({
+  id: '/seguranca',
+  path: '/seguranca',
+  getParentRoute: () => PainelRhRoute,
+} as any)
+const PainelRhPlanilhasRoute = PainelRhPlanilhasRouteImport.update({
+  id: '/planilhas',
+  path: '/planilhas',
+  getParentRoute: () => PainelRhRoute,
+} as any)
+const PainelRhFolhaSalarialRoute = PainelRhFolhaSalarialRouteImport.update({
+  id: '/folha-salarial',
+  path: '/folha-salarial',
+  getParentRoute: () => PainelRhRoute,
+} as any)
+const PainelRhFeriasRoute = PainelRhFeriasRouteImport.update({
+  id: '/ferias',
+  path: '/ferias',
+  getParentRoute: () => PainelRhRoute,
+} as any)
+const PainelRhDocumentosRoute = PainelRhDocumentosRouteImport.update({
+  id: '/documentos',
+  path: '/documentos',
+  getParentRoute: () => PainelRhRoute,
+} as any)
+const PainelRhColaboradoresRoute = PainelRhColaboradoresRouteImport.update({
+  id: '/colaboradores',
+  path: '/colaboradores',
+  getParentRoute: () => PainelRhRoute,
+} as any)
+const PainelFinancasSegurancaRoute = PainelFinancasSegurancaRouteImport.update({
+  id: '/seguranca',
+  path: '/seguranca',
+  getParentRoute: () => PainelFinancasRoute,
+} as any)
+const PainelFinancasImpostosRoute = PainelFinancasImpostosRouteImport.update({
+  id: '/impostos',
+  path: '/impostos',
+  getParentRoute: () => PainelFinancasRoute,
+} as any)
+const PainelFinancasDespesasRoute = PainelFinancasDespesasRouteImport.update({
+  id: '/despesas',
+  path: '/despesas',
+  getParentRoute: () => PainelFinancasRoute,
 } as any)
 const PainelFacturacaoNovaRoute = PainelFacturacaoNovaRouteImport.update({
   id: '/facturacao/nova',
@@ -281,17 +353,29 @@ export interface FileRoutesByFullPath {
   '/painel/comunidade': typeof PainelComunidadeRoute
   '/painel/contratos': typeof PainelContratosRoute
   '/painel/definicoes': typeof PainelDefinicoesRoute
+  '/painel/financas': typeof PainelFinancasRouteWithChildren
   '/painel/fornecedores': typeof PainelFornecedoresRoute
   '/painel/lotes': typeof PainelLotesRoute
   '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
-  '/painel/rh': typeof PainelRhRoute
+  '/painel/rh': typeof PainelRhRouteWithChildren
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
   '/admin/': typeof AdminIndexRoute
   '/painel/': typeof PainelIndexRoute
   '/painel/facturacao/nova': typeof PainelFacturacaoNovaRoute
+  '/painel/financas/despesas': typeof PainelFinancasDespesasRoute
+  '/painel/financas/impostos': typeof PainelFinancasImpostosRoute
+  '/painel/financas/seguranca': typeof PainelFinancasSegurancaRoute
+  '/painel/rh/colaboradores': typeof PainelRhColaboradoresRoute
+  '/painel/rh/documentos': typeof PainelRhDocumentosRoute
+  '/painel/rh/ferias': typeof PainelRhFeriasRoute
+  '/painel/rh/folha-salarial': typeof PainelRhFolhaSalarialRoute
+  '/painel/rh/planilhas': typeof PainelRhPlanilhasRoute
+  '/painel/rh/seguranca': typeof PainelRhSegurancaRoute
   '/painel/facturacao/': typeof PainelFacturacaoIndexRoute
+  '/painel/financas/': typeof PainelFinancasIndexRoute
+  '/painel/rh/': typeof PainelRhIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -325,13 +409,23 @@ export interface FileRoutesByTo {
   '/painel/lotes': typeof PainelLotesRoute
   '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
-  '/painel/rh': typeof PainelRhRoute
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
   '/admin': typeof AdminIndexRoute
   '/painel': typeof PainelIndexRoute
   '/painel/facturacao/nova': typeof PainelFacturacaoNovaRoute
+  '/painel/financas/despesas': typeof PainelFinancasDespesasRoute
+  '/painel/financas/impostos': typeof PainelFinancasImpostosRoute
+  '/painel/financas/seguranca': typeof PainelFinancasSegurancaRoute
+  '/painel/rh/colaboradores': typeof PainelRhColaboradoresRoute
+  '/painel/rh/documentos': typeof PainelRhDocumentosRoute
+  '/painel/rh/ferias': typeof PainelRhFeriasRoute
+  '/painel/rh/folha-salarial': typeof PainelRhFolhaSalarialRoute
+  '/painel/rh/planilhas': typeof PainelRhPlanilhasRoute
+  '/painel/rh/seguranca': typeof PainelRhSegurancaRoute
   '/painel/facturacao': typeof PainelFacturacaoIndexRoute
+  '/painel/financas': typeof PainelFinancasIndexRoute
+  '/painel/rh': typeof PainelRhIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -364,17 +458,29 @@ export interface FileRoutesById {
   '/painel/comunidade': typeof PainelComunidadeRoute
   '/painel/contratos': typeof PainelContratosRoute
   '/painel/definicoes': typeof PainelDefinicoesRoute
+  '/painel/financas': typeof PainelFinancasRouteWithChildren
   '/painel/fornecedores': typeof PainelFornecedoresRoute
   '/painel/lotes': typeof PainelLotesRoute
   '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
-  '/painel/rh': typeof PainelRhRoute
+  '/painel/rh': typeof PainelRhRouteWithChildren
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
   '/admin/': typeof AdminIndexRoute
   '/painel/': typeof PainelIndexRoute
   '/painel/facturacao/nova': typeof PainelFacturacaoNovaRoute
+  '/painel/financas/despesas': typeof PainelFinancasDespesasRoute
+  '/painel/financas/impostos': typeof PainelFinancasImpostosRoute
+  '/painel/financas/seguranca': typeof PainelFinancasSegurancaRoute
+  '/painel/rh/colaboradores': typeof PainelRhColaboradoresRoute
+  '/painel/rh/documentos': typeof PainelRhDocumentosRoute
+  '/painel/rh/ferias': typeof PainelRhFeriasRoute
+  '/painel/rh/folha-salarial': typeof PainelRhFolhaSalarialRoute
+  '/painel/rh/planilhas': typeof PainelRhPlanilhasRoute
+  '/painel/rh/seguranca': typeof PainelRhSegurancaRoute
   '/painel/facturacao/': typeof PainelFacturacaoIndexRoute
+  '/painel/financas/': typeof PainelFinancasIndexRoute
+  '/painel/rh/': typeof PainelRhIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -408,6 +514,7 @@ export interface FileRouteTypes {
     | '/painel/comunidade'
     | '/painel/contratos'
     | '/painel/definicoes'
+    | '/painel/financas'
     | '/painel/fornecedores'
     | '/painel/lotes'
     | '/painel/pagamentos'
@@ -418,7 +525,18 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/painel/'
     | '/painel/facturacao/nova'
+    | '/painel/financas/despesas'
+    | '/painel/financas/impostos'
+    | '/painel/financas/seguranca'
+    | '/painel/rh/colaboradores'
+    | '/painel/rh/documentos'
+    | '/painel/rh/ferias'
+    | '/painel/rh/folha-salarial'
+    | '/painel/rh/planilhas'
+    | '/painel/rh/seguranca'
     | '/painel/facturacao/'
+    | '/painel/financas/'
+    | '/painel/rh/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -452,13 +570,23 @@ export interface FileRouteTypes {
     | '/painel/lotes'
     | '/painel/pagamentos'
     | '/painel/produtos'
-    | '/painel/rh'
     | '/painel/suporte'
     | '/painel/transferencias'
     | '/admin'
     | '/painel'
     | '/painel/facturacao/nova'
+    | '/painel/financas/despesas'
+    | '/painel/financas/impostos'
+    | '/painel/financas/seguranca'
+    | '/painel/rh/colaboradores'
+    | '/painel/rh/documentos'
+    | '/painel/rh/ferias'
+    | '/painel/rh/folha-salarial'
+    | '/painel/rh/planilhas'
+    | '/painel/rh/seguranca'
     | '/painel/facturacao'
+    | '/painel/financas'
+    | '/painel/rh'
   id:
     | '__root__'
     | '/'
@@ -490,6 +618,7 @@ export interface FileRouteTypes {
     | '/painel/comunidade'
     | '/painel/contratos'
     | '/painel/definicoes'
+    | '/painel/financas'
     | '/painel/fornecedores'
     | '/painel/lotes'
     | '/painel/pagamentos'
@@ -500,7 +629,18 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/painel/'
     | '/painel/facturacao/nova'
+    | '/painel/financas/despesas'
+    | '/painel/financas/impostos'
+    | '/painel/financas/seguranca'
+    | '/painel/rh/colaboradores'
+    | '/painel/rh/documentos'
+    | '/painel/rh/ferias'
+    | '/painel/rh/folha-salarial'
+    | '/painel/rh/planilhas'
+    | '/painel/rh/seguranca'
     | '/painel/facturacao/'
+    | '/painel/financas/'
+    | '/painel/rh/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -668,6 +808,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PainelFornecedoresRouteImport
       parentRoute: typeof PainelRoute
     }
+    '/painel/financas': {
+      id: '/painel/financas'
+      path: '/financas'
+      fullPath: '/painel/financas'
+      preLoaderRoute: typeof PainelFinancasRouteImport
+      parentRoute: typeof PainelRoute
+    }
     '/painel/definicoes': {
       id: '/painel/definicoes'
       path: '/definicoes'
@@ -787,12 +934,89 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminComunidadeRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/painel/rh/': {
+      id: '/painel/rh/'
+      path: '/'
+      fullPath: '/painel/rh/'
+      preLoaderRoute: typeof PainelRhIndexRouteImport
+      parentRoute: typeof PainelRhRoute
+    }
+    '/painel/financas/': {
+      id: '/painel/financas/'
+      path: '/'
+      fullPath: '/painel/financas/'
+      preLoaderRoute: typeof PainelFinancasIndexRouteImport
+      parentRoute: typeof PainelFinancasRoute
+    }
     '/painel/facturacao/': {
       id: '/painel/facturacao/'
       path: '/facturacao'
       fullPath: '/painel/facturacao/'
       preLoaderRoute: typeof PainelFacturacaoIndexRouteImport
       parentRoute: typeof PainelRoute
+    }
+    '/painel/rh/seguranca': {
+      id: '/painel/rh/seguranca'
+      path: '/seguranca'
+      fullPath: '/painel/rh/seguranca'
+      preLoaderRoute: typeof PainelRhSegurancaRouteImport
+      parentRoute: typeof PainelRhRoute
+    }
+    '/painel/rh/planilhas': {
+      id: '/painel/rh/planilhas'
+      path: '/planilhas'
+      fullPath: '/painel/rh/planilhas'
+      preLoaderRoute: typeof PainelRhPlanilhasRouteImport
+      parentRoute: typeof PainelRhRoute
+    }
+    '/painel/rh/folha-salarial': {
+      id: '/painel/rh/folha-salarial'
+      path: '/folha-salarial'
+      fullPath: '/painel/rh/folha-salarial'
+      preLoaderRoute: typeof PainelRhFolhaSalarialRouteImport
+      parentRoute: typeof PainelRhRoute
+    }
+    '/painel/rh/ferias': {
+      id: '/painel/rh/ferias'
+      path: '/ferias'
+      fullPath: '/painel/rh/ferias'
+      preLoaderRoute: typeof PainelRhFeriasRouteImport
+      parentRoute: typeof PainelRhRoute
+    }
+    '/painel/rh/documentos': {
+      id: '/painel/rh/documentos'
+      path: '/documentos'
+      fullPath: '/painel/rh/documentos'
+      preLoaderRoute: typeof PainelRhDocumentosRouteImport
+      parentRoute: typeof PainelRhRoute
+    }
+    '/painel/rh/colaboradores': {
+      id: '/painel/rh/colaboradores'
+      path: '/colaboradores'
+      fullPath: '/painel/rh/colaboradores'
+      preLoaderRoute: typeof PainelRhColaboradoresRouteImport
+      parentRoute: typeof PainelRhRoute
+    }
+    '/painel/financas/seguranca': {
+      id: '/painel/financas/seguranca'
+      path: '/seguranca'
+      fullPath: '/painel/financas/seguranca'
+      preLoaderRoute: typeof PainelFinancasSegurancaRouteImport
+      parentRoute: typeof PainelFinancasRoute
+    }
+    '/painel/financas/impostos': {
+      id: '/painel/financas/impostos'
+      path: '/impostos'
+      fullPath: '/painel/financas/impostos'
+      preLoaderRoute: typeof PainelFinancasImpostosRouteImport
+      parentRoute: typeof PainelFinancasRoute
+    }
+    '/painel/financas/despesas': {
+      id: '/painel/financas/despesas'
+      path: '/despesas'
+      fullPath: '/painel/financas/despesas'
+      preLoaderRoute: typeof PainelFinancasDespesasRouteImport
+      parentRoute: typeof PainelFinancasRoute
     }
     '/painel/facturacao/nova': {
       id: '/painel/facturacao/nova'
@@ -830,6 +1054,48 @@ const AdminRouteChildren: AdminRouteChildren = {
 
 const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
 
+interface PainelFinancasRouteChildren {
+  PainelFinancasDespesasRoute: typeof PainelFinancasDespesasRoute
+  PainelFinancasImpostosRoute: typeof PainelFinancasImpostosRoute
+  PainelFinancasSegurancaRoute: typeof PainelFinancasSegurancaRoute
+  PainelFinancasIndexRoute: typeof PainelFinancasIndexRoute
+}
+
+const PainelFinancasRouteChildren: PainelFinancasRouteChildren = {
+  PainelFinancasDespesasRoute: PainelFinancasDespesasRoute,
+  PainelFinancasImpostosRoute: PainelFinancasImpostosRoute,
+  PainelFinancasSegurancaRoute: PainelFinancasSegurancaRoute,
+  PainelFinancasIndexRoute: PainelFinancasIndexRoute,
+}
+
+const PainelFinancasRouteWithChildren = PainelFinancasRoute._addFileChildren(
+  PainelFinancasRouteChildren,
+)
+
+interface PainelRhRouteChildren {
+  PainelRhColaboradoresRoute: typeof PainelRhColaboradoresRoute
+  PainelRhDocumentosRoute: typeof PainelRhDocumentosRoute
+  PainelRhFeriasRoute: typeof PainelRhFeriasRoute
+  PainelRhFolhaSalarialRoute: typeof PainelRhFolhaSalarialRoute
+  PainelRhPlanilhasRoute: typeof PainelRhPlanilhasRoute
+  PainelRhSegurancaRoute: typeof PainelRhSegurancaRoute
+  PainelRhIndexRoute: typeof PainelRhIndexRoute
+}
+
+const PainelRhRouteChildren: PainelRhRouteChildren = {
+  PainelRhColaboradoresRoute: PainelRhColaboradoresRoute,
+  PainelRhDocumentosRoute: PainelRhDocumentosRoute,
+  PainelRhFeriasRoute: PainelRhFeriasRoute,
+  PainelRhFolhaSalarialRoute: PainelRhFolhaSalarialRoute,
+  PainelRhPlanilhasRoute: PainelRhPlanilhasRoute,
+  PainelRhSegurancaRoute: PainelRhSegurancaRoute,
+  PainelRhIndexRoute: PainelRhIndexRoute,
+}
+
+const PainelRhRouteWithChildren = PainelRhRoute._addFileChildren(
+  PainelRhRouteChildren,
+)
+
 interface PainelRouteChildren {
   PainelApiRoute: typeof PainelApiRoute
   PainelArmazensRoute: typeof PainelArmazensRoute
@@ -839,11 +1105,12 @@ interface PainelRouteChildren {
   PainelComunidadeRoute: typeof PainelComunidadeRoute
   PainelContratosRoute: typeof PainelContratosRoute
   PainelDefinicoesRoute: typeof PainelDefinicoesRoute
+  PainelFinancasRoute: typeof PainelFinancasRouteWithChildren
   PainelFornecedoresRoute: typeof PainelFornecedoresRoute
   PainelLotesRoute: typeof PainelLotesRoute
   PainelPagamentosRoute: typeof PainelPagamentosRoute
   PainelProdutosRoute: typeof PainelProdutosRoute
-  PainelRhRoute: typeof PainelRhRoute
+  PainelRhRoute: typeof PainelRhRouteWithChildren
   PainelSuporteRoute: typeof PainelSuporteRoute
   PainelTransferenciasRoute: typeof PainelTransferenciasRoute
   PainelIndexRoute: typeof PainelIndexRoute
@@ -860,11 +1127,12 @@ const PainelRouteChildren: PainelRouteChildren = {
   PainelComunidadeRoute: PainelComunidadeRoute,
   PainelContratosRoute: PainelContratosRoute,
   PainelDefinicoesRoute: PainelDefinicoesRoute,
+  PainelFinancasRoute: PainelFinancasRouteWithChildren,
   PainelFornecedoresRoute: PainelFornecedoresRoute,
   PainelLotesRoute: PainelLotesRoute,
   PainelPagamentosRoute: PainelPagamentosRoute,
   PainelProdutosRoute: PainelProdutosRoute,
-  PainelRhRoute: PainelRhRoute,
+  PainelRhRoute: PainelRhRouteWithChildren,
   PainelSuporteRoute: PainelSuporteRoute,
   PainelTransferenciasRoute: PainelTransferenciasRoute,
   PainelIndexRoute: PainelIndexRoute,

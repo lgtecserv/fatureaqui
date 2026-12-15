@@ -11,7 +11,6 @@ import {
   EyeOff,
   CheckCircle2,
   Copy,
-  RefreshCw,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
@@ -378,7 +377,7 @@ export function HrProfileSetupAndLockCard({
   }
 
   // Strict owner isolation screen: HR profile exists & strict_hr_only = true, viewer is company owner (not HR user)
-  if (isOwner && hrProfile?.is_active && hrProfile.strict_hr_only && !isHrAccount) {
+  if (isOwner && !isHrAccount && hrProfile?.strict_hr_only && (hrProfile.is_active || hrProfile.hr_user_id)) {
     return (
       <div className="mx-auto max-w-2xl space-y-5">
         <div className="rounded-2xl border-2 border-primary/25 bg-card p-6 sm:p-8 shadow-soft space-y-5">
@@ -434,59 +433,35 @@ export function HrProfileSetupAndLockCard({
 
           <div className="border-t border-border pt-4 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              Gestão de Acesso pelo Administrador da Empresa
+              Controlo Administrativo de Privacidade
             </h3>
+            <p className="text-xs text-muted-foreground">
+              Por segurança e sigilo profissional, apenas a própria conta de RH ({hrProfile.hr_email}) pode consultar colaboradores, alterar a sua senha de acesso ou modificar o PIN secreto.
+            </p>
             <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => {
-                  const newPw = window.prompt(
-                    `Nova palavra-passe para ${hrProfile.hr_email} (mínimo 6 caracteres):`,
-                  );
-                  if (newPw && newPw.trim().length >= 6) {
-                    handleUpdateFlags({ new_password: newPw.trim() });
-                  } else if (newPw !== null) {
-                    toast.error("A senha precisa ter pelo menos 6 caracteres.");
-                  }
-                }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 text-xs font-semibold hover:border-primary/40"
-              >
-                <KeyRound className="h-3.5 w-3.5 text-primary" /> Redefinir Senha do RH
-              </button>
-
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => {
+                  const nextActive = !hrProfile.is_active;
                   if (
                     window.confirm(
-                      "Permitir que a conta principal da empresa também visualize o painel de RH? (A aba de salários pode continuar restrita ao RH.)",
+                      nextActive
+                        ? "Reativar o acesso da conta dedicada de Recursos Humanos?"
+                        : "Desativar temporariamente o acesso do utilizador de RH? Poderá reativar depois.",
                     )
                   ) {
-                    handleUpdateFlags({ strict_hr_only: false });
+                    handleUpdateFlags({ is_active: nextActive });
                   }
                 }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20"
+                className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold ${
+                  hrProfile.is_active
+                    ? "border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/10"
+                    : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20"
+                }`}
               >
-                <RefreshCw className="h-3.5 w-3.5" /> Partilhar Visão Geral com Conta Principal
-              </button>
-
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Desativar temporariamente o acesso do utilizador de RH? Poderá reativar depois.",
-                    )
-                  ) {
-                    handleUpdateFlags({ is_active: !hrProfile.is_active });
-                  }
-                }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 text-xs font-semibold text-destructive hover:bg-destructive/10"
-              >
-                <ShieldAlert className="h-3.5 w-3.5" /> Pausar Conta de RH
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {hrProfile.is_active ? "Pausar Conta de RH" : "Reativar Conta de RH"}
               </button>
             </div>
           </div>

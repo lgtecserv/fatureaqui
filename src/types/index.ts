@@ -405,11 +405,86 @@ export interface HrProfile {
   hr_department_title: string;
   strict_hr_only: boolean;
   restrict_salary_to_hr: boolean;
+  share_tax_maps_with_finance?: boolean;
   has_pin?: boolean;
   pin_hash?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface FinanceProfile {
+  id: string;
+  company_id: string;
+  finance_user_id: string | null;
+  finance_name: string;
+  finance_email: string;
+  finance_phone: string | null;
+  strict_finance_only: boolean;
+  has_pin?: boolean;
+  pin_hash?: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type FinanceExpenseCategory =
+  | "compras_mercadoria"
+  | "servicos_terceiros"
+  | "renda"
+  | "agua_energia"
+  | "telecomunicacoes"
+  | "combustivel"
+  | "impostos_taxas"
+  | "manutencao"
+  | "outros";
+
+export interface FinanceExpense {
+  id: string;
+  company_id: string;
+  user_id?: string | null;
+  supplier_id?: string | null;
+  supplier_name: string;
+  supplier_nuit?: string | null;
+  invoice_number?: string | null;
+  expense_date: string;
+  category: FinanceExpenseCategory;
+  description: string;
+  subtotal_amount: number;
+  has_iva: boolean;
+  iva_rate: number;
+  iva_amount: number;
+  has_retencao: boolean;
+  retencao_rate: number;
+  retencao_amount: number;
+  total_amount: number;
+  payment_method: string;
+  status: "pago" | "pendente";
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface PayrollFiscalSummary {
+  has_run: boolean;
+  nominative_shared: boolean;
+  employee_count: number;
+  total_gross: number;
+  total_inss_employee: number;
+  total_inss_employer: number;
+  total_irps: number;
+  total_net: number;
+  status: string | null;
+  items: Array<{
+    employee_code: string;
+    employee_name: string;
+    nuit: string | null;
+    inss_number: string | null;
+    gross_salary: number;
+    inss_employee: number;
+    inss_employer: number;
+    irps_amount: number;
+    net_salary: number;
+  }>;
 }
 
 export interface HrEmployee {

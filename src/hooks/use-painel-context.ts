@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
-import type { Company, HrProfile } from "@/types";
+import type { Company, FinanceProfile, HrProfile } from "@/types";
 
 export interface PainelContextData {
-  role: "owner" | "hr_manager";
+  role: "owner" | "hr_manager" | "finance_manager";
   is_paused?: boolean;
   company: Company | null;
   hr_profile: HrProfile | null;
+  finance_profile?: FinanceProfile | null;
 }
 
 export function usePainelContext() {
@@ -18,13 +19,13 @@ export function usePainelContext() {
     queryFn: async () => {
       if (!user) return null;
 
-      // Try unified RPC from migration 0041 first (resolves both company owners and dedicated HR logins)
+      // Try unified RPC from migrations 0041-0045 first
       const { data: rpcData, error: rpcErr } = await supabase.rpc("get_my_painel_context");
       if (!rpcErr && rpcData) {
         return rpcData as PainelContextData;
       }
 
-      // Clean fallback if 0041 hasn't been applied yet
+      // Clean fallback if RPC hasn't been applied yet
       const { data: ownedComp } = await supabase
         .from("companies")
         .select("*")
@@ -32,11 +33,10 @@ export function usePainelContext() {
         .maybeSingle();
 
       if (ownedComp) {
-        const { data: hrProf } = await supabase
-          .from("hr_profiles")
-          .select("*")
-          .eq("company_id", ownedComp.id)
-          .maybeSingle();
+        const [{ data: hrProf }, { data: finProf }] = await Promise.all([
+          supabase.from("hr_profiles").select("*").eq("company_id", ownedComp.id).maybeSingle(),
+          supabase.from("finance_profiles").select("*").eq("company_id", ownedComp.id).maybeSingle(),
+        ]);
         return {
           role: "owner",
           is_paused: false,
@@ -48,10 +48,17 @@ export function usePainelContext() {
                 pin_hash: undefined,
               } as HrProfile)
             : null,
+          finance_profile: finProf
+            ? ({
+                ...(finProf as FinanceProfile),
+                has_pin: Boolean((finProf as FinanceProfile).pin_hash || (finProf as FinanceProfile).has_pin),
+                pin_hash: undefined,
+              } as FinanceProfile)
+            : null,
         };
       }
 
-      return { role: "owner", company: null, hr_profile: null };
+      return { role: "owner", company: null, hr_profile: null, finance_profile: null };
     },
     enabled: Boolean(user?.id),
     staleTime: 60_000,
