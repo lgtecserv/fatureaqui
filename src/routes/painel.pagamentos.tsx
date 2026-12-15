@@ -130,7 +130,7 @@ function PagamentosAgendaPage() {
   useEffect(() => {
     if (!company?.id) return;
     const channel = supabase
-      .channel(`payment-schedules-${company.id}`)
+      .channel(`payment-schedules-${company.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
       .on(
         "postgres_changes",
         {

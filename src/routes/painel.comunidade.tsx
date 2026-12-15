@@ -748,7 +748,7 @@ function ChatsView({ user, initialChat, setInitialChat }: { user: any; initialCh
     if (!activeChat) return;
 
     const channel = supabase
-      .channel(`chat_${activeChat.id}`)
+      .channel(`chat_${activeChat.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`)
       .on(
         'postgres_changes',
         {

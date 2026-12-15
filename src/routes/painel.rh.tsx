@@ -210,7 +210,7 @@ function RecursosHumanosPage() {
   useEffect(() => {
     if (!company?.id || !canViewHrData) return;
     const channel = supabase
-      .channel(`hr-live-${company.id}`)
+      .channel(`hr-live-${company.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "hr_employees", filter: `company_id=eq.${company.id}` },

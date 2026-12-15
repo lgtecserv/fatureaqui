@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import {
   DEFAULT_BUSINESS_FEATURES,
@@ -34,16 +34,19 @@ export const FALLBACK_SYSTEM_SETTINGS: SystemSettings = {
 
 let realtimeSubscriberCount = 0;
 let activeSettingsChannel: ReturnType<typeof supabase.channel> | null = null;
+let settingsChannelSeq = 0;
+let latestSettingsQueryClient: QueryClient | null = null;
 
 export function useSystemSettings() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    latestSettingsQueryClient = queryClient;
     realtimeSubscriberCount += 1;
 
     if (!activeSettingsChannel) {
       activeSettingsChannel = supabase
-        .channel("public-system-settings-realtime")
+        .channel(`public-system-settings-realtime-${++settingsChannelSeq}`)
         .on(
           "postgres_changes",
           {
@@ -52,14 +55,16 @@ export function useSystemSettings() {
             table: "system_settings",
           },
           (payload) => {
+            const qc = latestSettingsQueryClient;
+            if (!qc) return;
             if (payload.new && typeof payload.new === "object") {
               const updated = payload.new as SystemSettings;
-              queryClient.setQueryData(["system-settings"], updated);
-              queryClient.setQueryData(["system-settings-public"], updated);
+              qc.setQueryData(["system-settings"], updated);
+              qc.setQueryData(["system-settings-public"], updated);
             }
-            queryClient.invalidateQueries({ queryKey: ["system-settings"] });
-            queryClient.invalidateQueries({ queryKey: ["system-settings-public"] });
-            queryClient.invalidateQueries({ queryKey: ["admin-metrics"] });
+            qc.invalidateQueries({ queryKey: ["system-settings"] });
+            qc.invalidateQueries({ queryKey: ["system-settings-public"] });
+            qc.invalidateQueries({ queryKey: ["admin-metrics"] });
           },
         )
         .subscribe();
@@ -68,8 +73,9 @@ export function useSystemSettings() {
     return () => {
       realtimeSubscriberCount = Math.max(0, realtimeSubscriberCount - 1);
       if (realtimeSubscriberCount === 0 && activeSettingsChannel) {
-        supabase.removeChannel(activeSettingsChannel);
+        const channelToRemove = activeSettingsChannel;
         activeSettingsChannel = null;
+        void supabase.removeChannel(channelToRemove);
       }
     };
   }, [queryClient]);

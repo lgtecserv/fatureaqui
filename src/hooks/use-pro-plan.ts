@@ -1,10 +1,19 @@
 import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
 import { usePainelContext } from "@/hooks/use-painel-context";
 import { useSystemSettings } from "@/hooks/use-system-settings";
 import { computePlanAccess, type CompanySubscription } from "@/lib/plans";
+
+interface SubRealtimeEntry {
+  count: number;
+  channel: ReturnType<typeof supabase.channel>;
+}
+
+const activeSubChannels = new Map<string, SubRealtimeEntry>();
+let subChannelSeq = 0;
+let latestSubQueryClient: QueryClient | null = null;
 
 export function useProPlan() {
   const { user } = useAuth();
@@ -42,33 +51,52 @@ export function useProPlan() {
     enabled: !!subTargetUserId,
   });
 
-  // Realtime sync whenever subscription status or tier is approved/upgraded
+  // Single reference-counted Realtime listener per user_id so multiple components using
+  // useProPlan() never attach callbacks twice to an already-subscribed channel instance.
   useEffect(() => {
     if (!subTargetUserId) return;
-    const channel = supabase
-      .channel(`subscription-live-${subTargetUserId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "subscriptions",
-          filter: `user_id=eq.${subTargetUserId}`,
-        },
-        (payload) => {
-          if (payload.eventType !== "DELETE" && payload.new) {
-            queryClient.setQueryData(
-              ["subscription", subTargetUserId],
-              payload.new as CompanySubscription,
-            );
-          }
-          queryClient.invalidateQueries({ queryKey: ["subscription", subTargetUserId] });
-        },
-      )
-      .subscribe();
+    latestSubQueryClient = queryClient;
+
+    let entry = activeSubChannels.get(subTargetUserId);
+    if (!entry) {
+      const channelName = `subscription-live-${subTargetUserId}-${++subChannelSeq}`;
+      const channel = supabase
+        .channel(channelName)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "subscriptions",
+            filter: `user_id=eq.${subTargetUserId}`,
+          },
+          (payload) => {
+            const qc = latestSubQueryClient;
+            if (!qc) return;
+            if (payload.eventType !== "DELETE" && payload.new) {
+              qc.setQueryData(
+                ["subscription", subTargetUserId],
+                payload.new as CompanySubscription,
+              );
+            }
+            qc.invalidateQueries({ queryKey: ["subscription", subTargetUserId] });
+          },
+        )
+        .subscribe();
+
+      entry = { count: 0, channel };
+      activeSubChannels.set(subTargetUserId, entry);
+    }
+    entry.count += 1;
 
     return () => {
-      supabase.removeChannel(channel);
+      const current = activeSubChannels.get(subTargetUserId);
+      if (!current) return;
+      current.count = Math.max(0, current.count - 1);
+      if (current.count === 0) {
+        activeSubChannels.delete(subTargetUserId);
+        void supabase.removeChannel(current.channel);
+      }
     };
   }, [subTargetUserId, queryClient]);
 

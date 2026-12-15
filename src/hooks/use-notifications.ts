@@ -102,6 +102,8 @@ export function useNotifications() {
  * - Handles deep-link navigation when tapping Service Worker OS notifications
  * - Checks once per day for overdue invoices and expiring inventory batches (for companies)
  */
+let notifChannelSeq = 0;
+
 export function useRealtimeNotificationEffects(companyId?: string | null, isAdmin = false) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -113,7 +115,7 @@ export function useRealtimeNotificationEffects(companyId?: string | null, isAdmi
     if (!user?.id) return;
 
     const channel = supabase
-      .channel(`realtime_notifications_${user.id}`)
+      .channel(`realtime_notifications_${user.id}_${++notifChannelSeq}`)
       .on(
         "postgres_changes",
         {
