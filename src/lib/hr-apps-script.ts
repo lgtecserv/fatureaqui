@@ -7,22 +7,24 @@ export function buildGoogleAppsScriptCode(params: {
   companyId: string;
   syncSecret: string;
   endpointUrl: string;
+  supabaseAnonKey: string;
 }): string {
-  const { companyId, syncSecret, endpointUrl } = params;
+  const { companyId, syncSecret, endpointUrl, supabaseAnonKey } = params;
   return `// ============================================================
 // FatureAqui RH — Sincronização Bidirecional Automática (Google Sheets <-> FatureAqui)
-// 1. Cole este código em Extensões > Apps Script no seu Google Sheets
-// 2. Guarde e clique em Implementar > Nova implementação > App da Web
+// 1. Cole este código em Extensões > Apps Script no seu Google Sheets e GUARDE (Ctrl+S)
+// 2. Clique em Implementar > Nova implementação > Tipo: App da Web
 //    - Executar como: Eu | Quem tem acesso: Qualquer pessoa
-// 3. Copie o URL da App da Web e cole no FatureAqui (RH -> Excel & Google Sheets)
-// 4. No Google Sheets, abra o menu "FatureAqui RH" > "Ativar Sincronização Automática"
-//    (ou crie um Acionador Ao Editar para a função 'onFatureAquiEdit')
+// 3. Copie o URL da App da Web (terminado em /exec) e cole no FatureAqui
+// 4. Volte ao Google Sheets, recarregue a página e abra o menu
+//    "FatureAqui RH" > "Ativar Sincronização Automática"
 // ============================================================
 
 var FATUREAQUI_CONFIG = {
   COMPANY_ID: ${JSON.stringify(companyId)},
   SYNC_SECRET: ${JSON.stringify(syncSecret)},
   ENDPOINT_URL: ${JSON.stringify(endpointUrl)},
+  SUPABASE_ANON_KEY: ${JSON.stringify(supabaseAnonKey)},
   MANAGED_SHEETS: ["Colaboradores", "Emergência", "Formação", "Documentos", "Pagamentos", "Dependentes", "Histórico"]
 };
 
@@ -104,19 +106,35 @@ function onFatureAquiEdit(e) {
 function pushSheetsToFatureAqui() {
   try {
     var payload = readAllSheetsPayload();
-    payload.action = "ingest_from_sheets";
-    payload.company_id = FATUREAQUI_CONFIG.COMPANY_ID;
-    payload.sync_secret = FATUREAQUI_CONFIG.SYNC_SECRET;
     payload.replace_dependents = true;
 
     var res = UrlFetchApp.fetch(FATUREAQUI_CONFIG.ENDPOINT_URL, {
       method: "post",
       contentType: "application/json",
-      headers: { "X-HR-Sync-Secret": FATUREAQUI_CONFIG.SYNC_SECRET },
-      payload: JSON.stringify(payload),
+      headers: {
+        "apikey": FATUREAQUI_CONFIG.SUPABASE_ANON_KEY,
+        "Authorization": "Bearer " + FATUREAQUI_CONFIG.SUPABASE_ANON_KEY
+      },
+      payload: JSON.stringify({
+        p_company_id: FATUREAQUI_CONFIG.COMPANY_ID,
+        p_sync_secret: FATUREAQUI_CONFIG.SYNC_SECRET,
+        p_payload: payload,
+        p_force: true
+      }),
       muteHttpExceptions: true
     });
-    Logger.log("FatureAqui Sync: " + res.getResponseCode() + " " + res.getContentText());
+    var code = res.getResponseCode();
+    var text = res.getContentText();
+    Logger.log("FatureAqui Sync: " + code + " " + text);
+    try {
+      var ss = SpreadsheetApp.getActiveSpreadsheet();
+      if (ss && code >= 200 && code < 300) {
+        var parsed = JSON.parse(text || "{}");
+        ss.toast("Sincronizado com FatureAqui (" + (parsed.rowsAffected || 0) + " registo(s)).", "FatureAqui RH", 4);
+      } else if (ss) {
+        ss.toast("Erro ao sincronizar (" + code + "): " + text.slice(0, 140), "FatureAqui RH", 6);
+      }
+    } catch (_toastErr) {}
   } catch (err) {
     Logger.log("FatureAqui Sync Error: " + String(err));
   }

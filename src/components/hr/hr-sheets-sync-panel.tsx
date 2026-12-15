@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   ArrowDownUp,
   CheckCircle2,
   Copy,
@@ -13,6 +14,11 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { buildGoogleAppsScriptCode } from "@/lib/hr-apps-script";
+import {
+  pullCompanyHrFromGoogleSheets,
+  pushCompanyHrToGoogleSheets,
+  validateAppsScriptWebAppUrl,
+} from "@/lib/hr-sheets-sync";
 import type { HrSheetConnection, HrSheetSyncLog } from "@/types";
 
 function extractSpreadsheetId(url: string): string {
@@ -24,11 +30,13 @@ export function HrSheetsSyncPanel({
   companyId,
   connection,
   logs,
+  canViewSalaries = false,
   onRefresh,
 }: {
   companyId: string;
   connection: HrSheetConnection | null;
   logs: HrSheetSyncLog[];
+  canViewSalaries?: boolean;
   onRefresh: () => void;
 }) {
   const [sheetUrl, setSheetUrl] = useState(connection?.spreadsheet_url || "");
@@ -37,7 +45,6 @@ export function HrSheetsSyncPanel({
   const [saving, setSaving] = useState(false);
   const [syncingDir, setSyncingDir] = useState<"push" | "pull" | null>(null);
   const [showScriptCode, setShowScriptCode] = useState(false);
-  const [sheetsEdgeOnline, setSheetsEdgeOnline] = useState<boolean | null>(null);
 
   useEffect(() => {
     setSheetUrl(connection?.spreadsheet_url || "");
@@ -45,24 +52,12 @@ export function HrSheetsSyncPanel({
     setAutoSync(connection?.auto_sync_enabled ?? true);
   }, [connection]);
 
-  useEffect(() => {
-    let active = true;
-    const baseUrl = import.meta.env.VITE_SUPABASE_URL;
-    if (!baseUrl) return;
-    fetch(`${baseUrl}/functions/v1/hr-sheets-sync`, { method: "OPTIONS" })
-      .then((res) => {
-        if (active) setSheetsEdgeOnline(res.status >= 200 && res.status < 400);
-      })
-      .catch(() => {
-        if (active) setSheetsEdgeOnline(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || "";
-  const endpointUrl = `${supabaseUrl}/functions/v1/hr-sheets-sync`;
+  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || "";
+  const endpointUrl = `${supabaseUrl}/rest/v1/rpc/ingest_hr_sheets_webhook`;
+  const urlCheck = appsScriptUrl.trim()
+    ? validateAppsScriptWebAppUrl(appsScriptUrl)
+    : { valid: false, reason: undefined };
 
   const ensureConnectionRow = async (): Promise<HrSheetConnection> => {
     const spreadsheetId = extractSpreadsheetId(sheetUrl.trim()) || null;
@@ -88,6 +83,13 @@ export function HrSheetsSyncPanel({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (appsScriptUrl.trim() && !urlCheck.valid) {
+      toast.warning(
+        urlCheck.reason ||
+          "Verifique o URL da App da Web — precisa terminar em /exec (Implementar → App da Web).",
+      );
+      return;
+    }
     setSaving(true);
     try {
       await ensureConnectionRow();
@@ -106,11 +108,12 @@ export function HrSheetsSyncPanel({
         companyId,
         syncSecret: conn.sync_secret,
         endpointUrl,
+        supabaseAnonKey,
       });
       await navigator.clipboard.writeText(code);
       setShowScriptCode(true);
       toast.success(
-        "Código do Google Apps Script copiado! Cole em Extensões > Apps Script no Google Sheets.",
+        "Código atualizado do Google Apps Script copiado! Cole em Extensões > Apps Script no Google Sheets e publique como App da Web.",
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao gerar script.");
@@ -118,31 +121,34 @@ export function HrSheetsSyncPanel({
   };
 
   const handleSyncDirection = async (direction: "push" | "pull") => {
+    if (!urlCheck.valid) {
+      toast.error(
+        urlCheck.reason ||
+          "Cole primeiro o URL da App da Web terminado em /exec antes de sincronizar.",
+      );
+      return;
+    }
     setSyncingDir(direction);
     try {
       await ensureConnectionRow();
-      const action = direction === "push" ? "push_to_sheets" : "pull_from_sheets";
-      const { data, error } = await supabase.functions.invoke("hr-sheets-sync", {
-        body: { action, company_id: companyId },
-      });
-      if (error || data?.error) {
-        const rawMsg = data?.error || error?.message || "Erro na sincronização.";
-        if (/Failed to send a request to the Edge Function|404|Not Found/i.test(rawMsg)) {
-          throw new Error(
-            "A função 'hr-sheets-sync' ainda não foi publicada no Supabase. Publique as Edge Functions para ativar a sincronização bidirecional.",
-          );
-        }
-        throw new Error(rawMsg);
+      if (direction === "push") {
+        const res = await pushCompanyHrToGoogleSheets({
+          companyId,
+          canViewSalaries,
+          silent: false,
+        });
+        toast.success(
+          `Dados enviados para o Google Sheets (${res.rowsPushed ?? 0} colaboradores).`,
+        );
+      } else {
+        const res = await pullCompanyHrFromGoogleSheets({
+          companyId,
+          canViewSalaries,
+        });
+        toast.success(
+          `Dados puxados do Google Sheets (${res.rowsAffected ?? 0} registos atualizados)!`,
+        );
       }
-      if (data?.skipped && data?.reason === "no_webhook_url") {
-        toast.warning("Configure primeiro o URL da App da Web do Google Apps Script.");
-        return;
-      }
-      toast.success(
-        direction === "push"
-          ? `Dados enviados para o Google Sheets (${data?.rowsPushed ?? 0} colaboradores).`
-          : `Dados puxados do Google Sheets (${data?.rowsAffected ?? 0} registos atualizados)!`,
-      );
       onRefresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro na sincronização com Google Sheets.");
@@ -156,6 +162,7 @@ export function HrSheetsSyncPanel({
         companyId,
         syncSecret: connection.sync_secret,
         endpointUrl,
+        supabaseAnonKey,
       })
     : "";
 
@@ -178,17 +185,21 @@ export function HrSheetsSyncPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start">
-            {sheetsEdgeOnline !== null && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                  sheetsEdgeOnline
-                    ? "bg-emerald-500/12 text-emerald-700"
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                urlCheck.valid
+                  ? "bg-emerald-500/12 text-emerald-700"
+                  : appsScriptUrl.trim()
+                    ? "bg-destructive/15 text-destructive"
                     : "bg-amber-500/15 text-amber-800"
-                }`}
-              >
-                {sheetsEdgeOnline ? "Sincronizador: Online" : "Sincronizador: Pendente deploy no Supabase"}
-              </span>
-            )}
+              }`}
+            >
+              {urlCheck.valid
+                ? "Sincronizador Direto: Ativo"
+                : appsScriptUrl.trim()
+                  ? "URL Inválido (precisa /exec)"
+                  : "Aguardar URL /exec do Apps Script"}
+            </span>
             {connection?.last_synced_at && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-soft px-3 py-1 text-xs font-bold text-primary">
                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -229,17 +240,36 @@ export function HrSheetsSyncPanel({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-foreground">
-                URL da App da Web (Google Apps Script)
+                URL da App da Web (Google Apps Script terminado em /exec)
               </label>
               <input
                 type="url"
                 value={appsScriptUrl}
                 onChange={(e) => setAppsScriptUrl(e.target.value)}
                 placeholder="https://script.google.com/macros/s/.../exec"
-                className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                className={`h-10 w-full rounded-xl border bg-background px-3 text-sm focus:outline-none ${
+                  appsScriptUrl.trim() && !urlCheck.valid
+                    ? "border-destructive focus:border-destructive"
+                    : "border-border focus:border-primary"
+                }`}
               />
+              {appsScriptUrl.trim() && !urlCheck.valid && urlCheck.reason && (
+                <p className="mt-1.5 flex items-start gap-1.5 text-[11px] font-medium text-destructive">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{urlCheck.reason}</span>
+                </p>
+              )}
             </div>
           </div>
+
+          {connection?.last_sync_status === "error" && connection?.last_error && (
+            <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>
+                <strong>Último erro:</strong> {connection.last_error}
+              </span>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/40 p-3 border border-border/70">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
@@ -309,13 +339,14 @@ export function HrSheetsSyncPanel({
           </div>
           <ol className="list-decimal pl-5 space-y-1 text-xs text-muted-foreground">
             <li>
-              Na sua planilha Google Sheets, abra <strong>Extensões → Apps Script</strong> e cole o código copiado acima.
+              Na sua planilha Google Sheets, abra <strong>Extensões → Apps Script</strong>, cole o código copiado acima e guarde (<code>Ctrl+S</code>).
             </li>
             <li>
-              Clique em <strong>Implementar → Nova implementação → App da Web</strong> (Executar como: <em>Eu</em> · Acesso: <em>Qualquer pessoa</em>) e cole o URL gerado no campo acima.
+              Clique no botão azul <strong>Implementar → Nova implementação → Tipo: App da Web</strong> (<em>Executar como: Eu</em> · <em>Quem tem acesso: Qualquer pessoa</em>).{" "}
+              <strong>Não copie o link da barra do navegador (<code>/home/projects/...</code>)</strong> — copie o <strong>URL da App da Web</strong> que termina em <code>/exec</code> e cole no campo acima.
             </li>
             <li>
-              No Google Sheets, abra o menu <strong>FatureAqui RH → Ativar Sincronização Automática</strong> (ou em Acionadores configure <code>onFatureAquiEdit</code> no evento <strong>Ao editar</strong>) para que qualquer alteração lá atualize aqui na hora!
+              Recarregue o Google Sheets, abra o menu <strong>FatureAqui RH → Ativar Sincronização Automática</strong> (para o evento <strong>Ao editar</strong> atualizar cá na hora após executar a Migration <code>0046</code> no Supabase).
             </li>
           </ol>
 

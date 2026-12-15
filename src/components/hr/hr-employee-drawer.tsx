@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { pushCompanyHrToGoogleSheets } from "@/lib/hr-sheets-sync";
 import { MT } from "@/lib/format";
 import { computeAgeFromIso, computeEmployeeAlertSummary } from "@/lib/hr-analytics";
 import type {
@@ -442,11 +443,11 @@ export function HrEmployeeDrawer({
       }
 
       // Push updates automatically to Google Sheets if connected
-      supabase.functions
-        .invoke("hr-sheets-sync", {
-          body: { action: "push_to_sheets", company_id: companyId },
-        })
-        .catch(() => {});
+      void pushCompanyHrToGoogleSheets({
+        companyId,
+        canViewSalaries,
+        silent: true,
+      });
 
       toast.success("Ficha do colaborador guardada!");
       onSaved();

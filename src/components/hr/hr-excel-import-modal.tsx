@@ -9,11 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { parseHrExcelFile, type ParsedHrWorkbook } from "@/lib/hr-excel";
-import { supabase } from "@/lib/supabase";
-
-function isNonNull<T>(value: T | null | undefined): value is T {
-  return value !== null && value !== undefined;
-}
+import { pushCompanyHrToGoogleSheets, syncHrPayloadToDb } from "@/lib/hr-sheets-sync";
 
 export function HrExcelImportModal({
   isOpen,
@@ -61,198 +57,24 @@ export function HrExcelImportModal({
     if (!parsed || parsed.employees.length === 0) return;
     setImporting(true);
     try {
-      // 1. Upsert Employees
-      const empRows = parsed.employees.map((r) => ({ ...r, company_id: companyId }));
-      const { error: empErr } = await supabase
-        .from("hr_employees")
-        .upsert(empRows, { onConflict: "company_id,employee_code" });
-      if (empErr) throw empErr;
-
-      // Resolve code -> employee.id
-      const { data: dbEmps, error: fetchErr } = await supabase
-        .from("hr_employees")
-        .select("id, employee_code")
-        .eq("company_id", companyId);
-      if (fetchErr) throw fetchErr;
-      const codeMap = new Map<string, string>(
-        (dbEmps || []).map((e) => [String(e.employee_code).trim(), e.id]),
-      );
-
-      // 2. Emergency Contacts
-      if (parsed.emergency.length > 0) {
-        const rows = parsed.emergency
-          .map((r) => {
-            const empId = codeMap.get(String(r.employee_code || "").trim());
-            if (!empId) return null;
-            return {
-              company_id: companyId,
-              employee_id: empId,
-              contact_name: String(r.contact_name || ""),
-              relationship: r.relationship ? String(r.relationship) : null,
-              phone: r.phone ? String(r.phone) : null,
-            };
-          })
-          .filter(isNonNull);
-        if (rows.length > 0) {
-          const { error } = await supabase
-            .from("hr_emergency_contacts")
-            .upsert(rows, { onConflict: "employee_id" });
-          if (error) throw error;
-        }
-      }
-
-      // 3. Education & Previous Experience
-      if (parsed.education.length > 0) {
-        const rows = parsed.education
-          .map((r) => {
-            const empId = codeMap.get(String(r.employee_code || "").trim());
-            if (!empId) return null;
-            return {
-              company_id: companyId,
-              employee_id: empId,
-              academic_level: r.academic_level ? String(r.academic_level) : null,
-              institution: r.institution ? String(r.institution) : null,
-              course_area: r.course_area ? String(r.course_area) : null,
-              certificates: r.certificates ? String(r.certificates) : null,
-              languages: r.languages ? String(r.languages) : null,
-              previous_experience: r.previous_experience ? String(r.previous_experience) : null,
-            };
-          })
-          .filter(isNonNull);
-        if (rows.length > 0) {
-          const { error } = await supabase
-            .from("hr_education_records")
-            .upsert(rows, { onConflict: "employee_id" });
-          if (error) throw error;
-        }
-      }
-
-      // 4. Documents Checklist
-      if (parsed.documents.length > 0) {
-        const rows = parsed.documents
-          .map((r) => {
-            const empId = codeMap.get(String(r.employee_code || "").trim());
-            if (!empId) return null;
-            return {
-              company_id: companyId,
-              employee_id: empId,
-              has_bi: Boolean(r.has_bi),
-              has_nuit: Boolean(r.has_nuit),
-              has_cv: Boolean(r.has_cv),
-              has_certificates: Boolean(r.has_certificates),
-              has_photo: Boolean(r.has_photo),
-              has_signed_contract: Boolean(r.has_signed_contract),
-              has_nda: Boolean(r.has_nda),
-              has_consent: Boolean(r.has_consent),
-              folder_url: r.folder_url ? String(r.folder_url) : null,
-              last_verified_at: r.last_verified_at ? String(r.last_verified_at) : null,
-            };
-          })
-          .filter(isNonNull);
-        if (rows.length > 0) {
-          const { error } = await supabase
-            .from("hr_employee_documents")
-            .upsert(rows, { onConflict: "employee_id" });
-          if (error) throw error;
-        }
-      }
-
-      // 5. Payments (restricted tab)
-      if (canImportSalaries && parsed.payments.length > 0) {
-        const rows = parsed.payments
-          .map((r) => {
-            const empId = codeMap.get(String(r.employee_code || "").trim());
-            if (!empId) return null;
-            return {
-              company_id: companyId,
-              employee_id: empId,
-              payment_method: r.payment_method ? String(r.payment_method) : "Banco",
-              bank_or_operator: r.bank_or_operator ? String(r.bank_or_operator) : null,
-              account_number: r.account_number ? String(r.account_number) : null,
-              base_salary: Number(r.base_salary || 0),
-              allowances: Number(r.allowances || 0),
-            };
-          })
-          .filter(isNonNull);
-        if (rows.length > 0) {
-          const { error } = await supabase
-            .from("hr_employee_payments")
-            .upsert(rows, { onConflict: "employee_id" });
-          if (error) throw error;
-        }
-      }
-
-      // 6. Dependents
-      if (parsed.dependents.length > 0 && replaceDependents) {
-        const affectedEmpIds = Array.from(
-          new Set(
-            parsed.dependents
-              .map((d) => codeMap.get(String(d.employee_code || "").trim()))
-              .filter(isNonNull),
-          ),
-        );
-        if (affectedEmpIds.length > 0) {
-          await supabase.from("hr_dependents").delete().in("employee_id", affectedEmpIds);
-          const depRows = parsed.dependents
-            .map((d) => {
-              const empId = codeMap.get(String(d.employee_code || "").trim());
-              if (!empId) return null;
-              return {
-                company_id: companyId,
-                employee_id: empId,
-                dependent_name: String(d.dependent_name || ""),
-                relationship: d.relationship ? String(d.relationship) : null,
-                birth_date: d.birth_date ? String(d.birth_date) : null,
-              };
-            })
-            .filter(isNonNull);
-          if (depRows.length > 0) {
-            const { error } = await supabase.from("hr_dependents").insert(depRows);
-            if (error) throw error;
-          }
-        }
-      }
-
-      // 7. Change History
-      if (parsed.history.length > 0 && includeHistory) {
-        const histRows = parsed.history
-          .map((h) => {
-            const empId = codeMap.get(String(h.employee_code || "").trim());
-            if (!empId) return null;
-            return {
-              company_id: companyId,
-              employee_id: empId,
-              change_date: String(h.change_date || new Date().toISOString().slice(0, 10)),
-              change_type: String(h.change_type || "Outro"),
-              previous_value: h.previous_value ? String(h.previous_value) : null,
-              new_value: h.new_value ? String(h.new_value) : null,
-              recorded_by: h.recorded_by ? String(h.recorded_by) : "Excel",
-            };
-          })
-          .filter(isNonNull);
-        if (histRows.length > 0) {
-          const { error } = await supabase.from("hr_change_history").insert(histRows);
-          if (error) throw error;
-        }
-      }
-
-      // Record import log + attempt push to Google Sheets if connected
-      await supabase.from("hr_sheet_sync_logs").insert({
-        company_id: companyId,
+      await syncHrPayloadToDb({
+        companyId,
+        payload: parsed,
+        canImportSalaries,
+        replaceDependents,
+        includeHistory,
         direction: "excel_import",
-        status: "success",
-        rows_affected: empRows.length,
-        summary: `Importado ficheiro ${parsed.fileName} (${empRows.length} colaboradores, ${parsed.detectedSheets.length} abas).`,
+        summaryLabel: `Importado ficheiro ${parsed.fileName} (${parsed.employees.length} colaboradores, ${parsed.detectedSheets.length} abas).`,
       });
 
-      supabase.functions
-        .invoke("hr-sheets-sync", {
-          body: { action: "push_to_sheets", company_id: companyId },
-        })
-        .catch(() => {});
+      void pushCompanyHrToGoogleSheets({
+        companyId,
+        canViewSalaries: canImportSalaries,
+        silent: true,
+      });
 
       toast.success(
-        `${empRows.length} colaborador(es) importados com todas as abas associadas!`,
+        `${parsed.employees.length} colaborador(es) importados com todas as abas associadas!`,
       );
       setParsed(null);
       onImported();

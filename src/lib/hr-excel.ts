@@ -32,7 +32,7 @@ function normKey(raw: unknown): string {
     .replace(/^_|_$/g, "");
 }
 
-function normalizeExcelDate(val: unknown): string | null {
+export function normalizeExcelDate(val: unknown): string | null {
   if (val === null || val === undefined || val === "") return null;
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
     const y = val.getFullYear();
@@ -48,7 +48,7 @@ function normalizeExcelDate(val: unknown): string | null {
   const s = String(val).trim();
   if (!s) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const dmy = /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/.exec(s);
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
   if (dmy) {
     return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
   }
@@ -57,7 +57,7 @@ function normalizeExcelDate(val: unknown): string | null {
   return null;
 }
 
-function parseMoney(val: unknown): number {
+export function parseMoney(val: unknown): number {
   if (typeof val === "number" && Number.isFinite(val)) return Math.max(0, val);
   if (typeof val === "string") {
     const cleaned = val
@@ -71,7 +71,7 @@ function parseMoney(val: unknown): number {
   return 0;
 }
 
-function parseSimNao(val: unknown): boolean {
+export function parseSimNao(val: unknown): boolean {
   if (typeof val === "boolean") return val;
   const s = normKey(val);
   return s === "sim" || s === "yes" || s === "true" || s === "1" || s === "s";
@@ -525,7 +525,7 @@ export async function exportHrWorkbookToExcel(params: {
   const blob = new Blob([outArray], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
-  const slug = (params.companyName || "Empresa").replace(/[^\w\-]+/g, "_");
+  const slug = (params.companyName || "Empresa").replace(/[^\w-]+/g, "_");
   const dateIso = new Date().toISOString().slice(0, 10);
   await saveBlobDownload(
     blob,

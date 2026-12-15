@@ -25,6 +25,7 @@ import {
   type HrComplianceAlert,
 } from "@/lib/hr-analytics";
 import { exportHrWorkbookToExcel } from "@/lib/hr-excel";
+import { pushCompanyHrToGoogleSheets } from "@/lib/hr-sheets-sync";
 import { HrProfileSetupAndLockCard } from "@/components/hr/hr-profile-gate";
 import { HrExcelImportModal } from "@/components/hr/hr-excel-import-modal";
 import { HrEmployeeDrawer } from "@/components/hr/hr-employee-drawer";
@@ -335,11 +336,11 @@ function RecursosHumanosLayout() {
       return;
     }
     if (company?.id) {
-      supabase.functions
-        .invoke("hr-sheets-sync", {
-          body: { action: "push_to_sheets", company_id: company.id },
-        })
-        .catch(() => {});
+      void pushCompanyHrToGoogleSheets({
+        companyId: company.id,
+        canViewSalaries,
+        silent: true,
+      });
     }
     toast.success("Colaborador removido.");
     refetchHr();

@@ -11,6 +11,7 @@ export const Route = createFileRoute("/painel/rh/planilhas")({
 function HrPlanilhasPage() {
   const {
     company,
+    canViewSalaries,
     loadingHr,
     connection,
     syncLogs,
@@ -62,6 +63,7 @@ function HrPlanilhasPage() {
             companyId={company.id}
             connection={connection}
             logs={syncLogs}
+            canViewSalaries={canViewSalaries}
             onRefresh={refetchHr}
           />
         )}
