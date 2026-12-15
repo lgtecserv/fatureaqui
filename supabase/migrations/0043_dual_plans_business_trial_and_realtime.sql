@@ -39,17 +39,8 @@ SET
 WHERE id = '00000000-0000-0000-0000-000000000001';
 
 -- ------------------------------------------------------------
--- 2. Upgrade `public.subscriptions` for Dual Plans, Pending Upgrades,
---    Current-Cycle Grandfathering, and Rejection Notifications
+-- 2. Add New Columns to `public.subscriptions` First (Required Before New Trigger)
 -- ------------------------------------------------------------
-UPDATE public.subscriptions
-SET plan_type = LOWER(TRIM(plan_type))
-WHERE plan_type IS NOT NULL AND plan_type <> LOWER(TRIM(plan_type));
-
-UPDATE public.subscriptions
-SET plan_type = 'free'
-WHERE plan_type IS NULL OR plan_type NOT IN ('free', 'pro', 'business');
-
 ALTER TABLE public.subscriptions
   ADD COLUMN IF NOT EXISTS legacy_full_access_until TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS has_ever_activated_business BOOLEAN NOT NULL DEFAULT false,
@@ -58,30 +49,6 @@ ALTER TABLE public.subscriptions
   ADD COLUMN IF NOT EXISTS pending_notes TEXT,
   ADD COLUMN IF NOT EXISTS pending_requested_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS last_rejection_at TIMESTAMPTZ;
-
-ALTER TABLE public.subscriptions DROP CONSTRAINT IF EXISTS chk_subscriptions_plan_type;
-ALTER TABLE public.subscriptions
-  ADD CONSTRAINT chk_subscriptions_plan_type
-  CHECK (plan_type IN ('free', 'pro', 'business'));
-
-ALTER TABLE public.subscriptions DROP CONSTRAINT IF EXISTS chk_subscriptions_requested_plan_type;
-ALTER TABLE public.subscriptions
-  ADD CONSTRAINT chk_subscriptions_requested_plan_type
-  CHECK (requested_plan_type IS NULL OR requested_plan_type IN ('pro', 'business'));
-
--- Grandfather existing ACTIVE Pro subscribers ONLY through the end of their CURRENT paid cycle
-UPDATE public.subscriptions
-SET legacy_full_access_until = valid_until
-WHERE plan_type = 'pro'
-  AND LOWER(COALESCE(status, '')) IN ('ativo', 'active')
-  AND valid_until IS NOT NULL
-  AND valid_until > NOW()
-  AND legacy_full_access_until IS NULL;
-
-UPDATE public.subscriptions
-SET has_ever_activated_business = true
-WHERE plan_type = 'business'
-  AND LOWER(COALESCE(status, '')) IN ('ativo', 'active');
 
 -- ------------------------------------------------------------
 -- 3. Unified Admin Check & System Settings Admin RLS Update
@@ -109,7 +76,11 @@ AS $$
   SELECT (
     LOWER(COALESCE(auth.jwt() ->> 'email', '')) IN ('lgtecserv@gmail.com', 'lgtecserv.com@gmail.com')
     OR (auth.uid() IS NOT NULL AND public.is_admin_user(auth.uid()))
-    OR (auth.uid() IS NULL AND current_user IN ('postgres', 'supabase_admin', 'service_role'))
+    OR (
+      auth.uid() IS NULL
+      AND auth.jwt() IS NULL
+      AND current_user NOT IN ('anon', 'authenticated')
+    )
   );
 $$;
 
@@ -131,7 +102,7 @@ CREATE POLICY "Admins can view all subscriptions" ON public.subscriptions
   WITH CHECK (public.is_current_request_admin());
 
 -- ------------------------------------------------------------
--- 4. Security Trigger on `public.subscriptions`
+-- 4. Security Trigger on `public.subscriptions` (Replaces 0017 BEFORE Backfill!)
 --    - Blocks unauthorized activation or date tampering
 --    - Blocks non-admin Business -> Pro downgrade (Security Margin)
 --    - Allows active Pro users to submit upgrade receipts to Business safely
@@ -207,6 +178,45 @@ DROP TRIGGER IF EXISTS tr_prevent_subscription_tampering ON public.subscriptions
 CREATE TRIGGER tr_prevent_subscription_tampering
   BEFORE INSERT OR UPDATE ON public.subscriptions
   FOR EACH ROW EXECUTE FUNCTION public.check_subscription_security();
+
+-- ------------------------------------------------------------
+-- 4B. Safe Normalization, Constraints & Current-Cycle Grandfathering Backfill
+-- ------------------------------------------------------------
+ALTER TABLE public.subscriptions DISABLE TRIGGER tr_prevent_subscription_tampering;
+
+UPDATE public.subscriptions
+SET plan_type = LOWER(TRIM(plan_type))
+WHERE plan_type IS NOT NULL AND plan_type <> LOWER(TRIM(plan_type));
+
+UPDATE public.subscriptions
+SET plan_type = 'free'
+WHERE plan_type IS NULL OR plan_type NOT IN ('free', 'pro', 'business');
+
+-- Grandfather existing ACTIVE Pro subscribers ONLY through the end of their CURRENT paid cycle
+UPDATE public.subscriptions
+SET legacy_full_access_until = valid_until
+WHERE plan_type = 'pro'
+  AND LOWER(COALESCE(status, '')) IN ('ativo', 'active')
+  AND valid_until IS NOT NULL
+  AND valid_until > NOW()
+  AND legacy_full_access_until IS NULL;
+
+UPDATE public.subscriptions
+SET has_ever_activated_business = true
+WHERE plan_type = 'business'
+  AND LOWER(COALESCE(status, '')) IN ('ativo', 'active');
+
+ALTER TABLE public.subscriptions ENABLE TRIGGER tr_prevent_subscription_tampering;
+
+ALTER TABLE public.subscriptions DROP CONSTRAINT IF EXISTS chk_subscriptions_plan_type;
+ALTER TABLE public.subscriptions
+  ADD CONSTRAINT chk_subscriptions_plan_type
+  CHECK (plan_type IN ('free', 'pro', 'business'));
+
+ALTER TABLE public.subscriptions DROP CONSTRAINT IF EXISTS chk_subscriptions_requested_plan_type;
+ALTER TABLE public.subscriptions
+  ADD CONSTRAINT chk_subscriptions_requested_plan_type
+  CHECK (requested_plan_type IS NULL OR requested_plan_type IN ('pro', 'business'));
 
 -- ------------------------------------------------------------
 -- 5. Update `check_document_limits()` to Allow Pro & Business + 7-Day Trial
