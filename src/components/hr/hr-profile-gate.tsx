@@ -12,17 +12,22 @@ import {
   CheckCircle2,
   Copy,
   RefreshCw,
-  AlertCircle,
 } from "lucide-react";
+import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import type { Company, HrProfile } from "@/types";
 
 function formatEdgeFunctionError(err: unknown, rawDataError?: string): string {
   const raw = rawDataError || (err instanceof Error ? err.message : String(err || ""));
   if (/Failed to send a request to the Edge Function|FunctionsFetchError|404|Not Found/i.test(raw)) {
-    return "A função 'hr-account-manager' ainda não foi publicada no Supabase. Publique as Edge Functions e execute a migração SQL 0041/0042 (ou use apenas o PIN local).";
+    return "Para criar o acesso automático sem Edge Functions, execute a migração SQL 0044 no Supabase Dashboard.";
   }
   return raw || "Erro ao comunicar com o serviço de Recursos Humanos.";
+}
+
+function isEdgeFunctionUnavailableError(err: unknown, rawDataError?: string): boolean {
+  const raw = rawDataError || (err instanceof Error ? err.message : String(err || ""));
+  return /Failed to send a request to the Edge Function|FunctionsFetchError|404|Not Found|non-2xx/i.test(raw);
 }
 
 export function HrProfileSetupAndLockCard({
@@ -97,25 +102,128 @@ export function HrProfileSetupAndLockCard({
     }
     setSaving(true);
     try {
+      const cleanName = hrName.trim();
+      const cleanEmail = hrEmail.trim().toLowerCase();
+      const cleanPhone = hrPhone.trim();
+      const cleanPw = password.trim();
+      const cleanPin = pin.trim();
+
       const { data, error } = await supabase.functions.invoke("hr-account-manager", {
         body: {
           action: "provision",
-          hr_name: hrName.trim(),
-          hr_email: hrEmail.trim().toLowerCase(),
-          hr_phone: hrPhone.trim(),
-          password: password.trim() || undefined,
-          pin: pin.trim() || undefined,
+          hr_name: cleanName,
+          hr_email: cleanEmail,
+          hr_phone: cleanPhone,
+          password: cleanPw || undefined,
+          pin: cleanPin || undefined,
           strict_hr_only: strictHrOnly,
           restrict_salary_to_hr: restrictSalaryToHr,
         },
       });
-      if (error || data?.error) {
-        throw new Error(formatEdgeFunctionError(error, data?.error));
+
+      if (!error && !data?.error) {
+        toast.success("Perfil de Recursos Humanos configurado com sucesso!");
+        setPassword("");
+        setPin("");
+        onProfileChanged();
+        return;
       }
-      toast.success("Perfil de Recursos Humanos configurado com sucesso!");
-      setPassword("");
-      setPin("");
-      onProfileChanged();
+
+      // Direct Client+SQL Provisioning Fallback when Edge Function is not yet published
+      if (isEdgeFunctionUnavailableError(error, data?.error)) {
+        const { data: prepData, error: prepErr } = await supabase.rpc(
+          "prepare_hr_profile_claim",
+          {
+            p_company_id: company.id,
+            p_hr_name: cleanName,
+            p_hr_email: cleanEmail,
+            p_hr_phone: cleanPhone || null,
+            p_pin: cleanPin || null,
+            p_strict_hr_only: strictHrOnly,
+            p_restrict_salary_to_hr: restrictSalaryToHr,
+          },
+        );
+        if (prepErr) {
+          throw new Error(prepErr.message || formatEdgeFunctionError(error, data?.error));
+        }
+
+        const prep = (prepData || {}) as {
+          claim_token?: string;
+          existing_hr_user_id?: string | null;
+        };
+
+        if (!prep.existing_hr_user_id) {
+          if (cleanPw.length < 6) {
+            throw new Error(
+              "Defina uma palavra-passe com pelo menos 6 caracteres para o utilizador de RH.",
+            );
+          }
+
+          const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+          const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+          const ephemeral = createClient(baseUrl, anonKey, {
+            auth: {
+              persistSession: false,
+              autoRefreshToken: false,
+              detectSessionInUrl: false,
+            },
+          });
+
+          const { data: signUpRes, error: signUpErr } = await ephemeral.auth.signUp({
+            email: cleanEmail,
+            password: cleanPw,
+            options: {
+              data: {
+                full_name: cleanName,
+                hr_company_id: company.id,
+                account_role: "hr_manager",
+              },
+            },
+          });
+
+          if (signUpErr && !/already registered|already exists/i.test(signUpErr.message)) {
+            throw signUpErr;
+          }
+
+          let activeHrSession = signUpRes?.session || null;
+          if (!activeHrSession) {
+            const { data: signInRes, error: signInErr } =
+              await ephemeral.auth.signInWithPassword({
+                email: cleanEmail,
+                password: cleanPw,
+              });
+            if (signInErr || !signInRes?.session) {
+              throw new Error(
+                "Este e-mail já está registado noutra conta com outra palavra-passe. Utilize um e-mail exclusivo para o responsável de RH.",
+              );
+            }
+            activeHrSession = signInRes.session;
+          }
+
+          if (activeHrSession && prep.claim_token) {
+            const { error: claimErr } = await ephemeral.rpc("claim_hr_profile_with_token", {
+              p_company_id: company.id,
+              p_claim_token: prep.claim_token,
+            });
+            await ephemeral.auth.signOut().catch(() => {});
+            if (claimErr) throw claimErr;
+          }
+        } else if (cleanPw.length >= 6) {
+          toast.info(
+            "Perfil e PIN atualizados! A alteração de senha de um login já existente pode ser feita em 'Esqueci a senha' no ecrã de login.",
+          );
+        }
+
+        toast.success(
+          `Perfil de Recursos Humanos criado com sucesso! Já pode entrar com ${cleanEmail}.`,
+        );
+        setPassword("");
+        setPin("");
+        onProfileChanged();
+        return;
+      }
+
+      throw new Error(formatEdgeFunctionError(error, data?.error));
     } catch (err) {
       toast.error(formatEdgeFunctionError(err), { duration: 7000 });
     } finally {
@@ -420,7 +528,7 @@ export function HrProfileSetupAndLockCard({
                 </>
               ) : (
                 <>
-                  <AlertCircle className="h-3 w-3" /> Edge Function pendente no Supabase
+                  <CheckCircle2 className="h-3 w-3" /> Provisionamento Direto Ativo
                 </>
               )}
             </span>
@@ -432,17 +540,6 @@ export function HrProfileSetupAndLockCard({
           )}
         </div>
       </div>
-
-      {edgeServiceOnline === false && (
-        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-          <div className="font-bold flex items-center gap-1.5">
-            <AlertCircle className="h-4 w-4 shrink-0" /> Serviço de criação automática de login (`hr-account-manager`) ainda não publicado no Supabase
-          </div>
-          <p>
-            Para criar a conta separada (e-mail + senha próprios), publique as Edge Functions <code>hr-account-manager</code> e <code>hr-sheets-sync</code> no Supabase. Entretanto, pode ativar já abaixo o <strong>Bloqueio por PIN na base de dados</strong>.
-          </p>
-        </div>
-      )}
 
       {isOwner && (
         <form onSubmit={handleProvision} className="space-y-4">
@@ -536,7 +633,7 @@ export function HrProfileSetupAndLockCard({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {edgeServiceOnline === false && (
+              {pin.trim().length > 0 && (
                 <button
                   type="button"
                   disabled={saving}
