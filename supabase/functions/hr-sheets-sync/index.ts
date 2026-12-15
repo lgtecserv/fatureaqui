@@ -462,20 +462,26 @@ async function buildSnapshotForSheets(
     ];
   });
 
-  return {
+  const baseSnapshot: Record<string, unknown[][]> = {
     Colaboradores: colaboradores,
     "Emergência": emergencia,
     "Formação": formacao,
     Documentos: documentos,
-    Pagamentos: pagamentos,
     Dependentes: dependentes,
     "Histórico": historico,
   };
+  if (includePayments) {
+    baseSnapshot.Pagamentos = pagamentos;
+  }
+  return baseSnapshot;
 }
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
+  }
+  if (req.method === "GET") {
+    return jsonRes({ ok: true, service: "hr-sheets-sync" });
   }
   if (req.method !== "POST") {
     return jsonRes({ error: "Method not allowed" }, 405);

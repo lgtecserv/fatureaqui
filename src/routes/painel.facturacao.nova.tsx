@@ -865,14 +865,19 @@ function NovaFacturaPage() {
           .select("*")
           .eq("user_id", user?.id)
           .maybeSingle();
+        const subPlan = String(subscription?.plan_type || "").toLowerCase();
         const hasActivePro =
           subscription &&
+          (subPlan === "pro" || subPlan === "business") &&
           (subscription.status === "ativo" || subscription.status === "active") &&
           subscription.valid_until &&
           new Date(subscription.valid_until) > new Date();
 
         if (!hasActivePro) {
-          const docLimit = settings?.free_plan_docs_limit || 5;
+          const docLimit =
+            typeof settings?.free_plan_docs_limit === "number"
+              ? settings.free_plan_docs_limit
+              : 5;
 
           const now = new Date();
           const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)

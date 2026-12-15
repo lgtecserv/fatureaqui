@@ -405,6 +405,7 @@ export interface HrProfile {
   hr_department_title: string;
   strict_hr_only: boolean;
   restrict_salary_to_hr: boolean;
+  has_pin?: boolean;
   pin_hash?: string | null;
   is_active: boolean;
   created_at: string;

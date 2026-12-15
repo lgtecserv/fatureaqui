@@ -1,6 +1,7 @@
 /**
  * Generates a ready-to-paste Google Apps Script (`Code.gs`) for real-time
  * two-way synchronization between any company Google Sheet and FatureAqui RH.
+ * Preserves spreadsheet formulas & automatically initializes headers on blank sheets.
  */
 export function buildGoogleAppsScriptCode(params: {
   companyId: string;
@@ -13,9 +14,9 @@ export function buildGoogleAppsScriptCode(params: {
 // 1. Cole este código em Extensões > Apps Script no seu Google Sheets
 // 2. Guarde e clique em Implementar > Nova implementação > App da Web
 //    - Executar como: Eu | Quem tem acesso: Qualquer pessoa
-// 3. Copie o URL da App da Web e cole no FatureAqui (RH -> Google Sheets)
-// 4. Em Acionadores (Triggers), adicione um acionador "Ao editar" (On edit)
-//    para a função 'onFatureAquiEdit' para sincronizar em tempo real!
+// 3. Copie o URL da App da Web e cole no FatureAqui (RH -> Excel & Google Sheets)
+// 4. No Google Sheets, abra o menu "FatureAqui RH" > "Ativar Sincronização Automática"
+//    (ou crie um Acionador Ao Editar para a função 'onFatureAquiEdit')
 // ============================================================
 
 var FATUREAQUI_CONFIG = {
@@ -23,6 +24,23 @@ var FATUREAQUI_CONFIG = {
   SYNC_SECRET: ${JSON.stringify(syncSecret)},
   ENDPOINT_URL: ${JSON.stringify(endpointUrl)},
   MANAGED_SHEETS: ["Colaboradores", "Emergência", "Formação", "Documentos", "Pagamentos", "Dependentes", "Histórico"]
+};
+
+var SHEET_HEADERS = {
+  "Colaboradores": [
+    "N.º de colaborador", "Nome completo", "Nome preferido", "Data de nascimento", "Idade (auto)",
+    "Sexo", "Nacionalidade", "Estado civil", "N.º do BI / documento", "Validade do documento",
+    "NUIT", "N.º INSS", "Telefone", "WhatsApp", "E-mail", "Província", "Cidade / Distrito",
+    "Bairro / Endereço", "Cargo / Função", "Departamento", "Chefia direta", "Data de admissão",
+    "Tipo de contrato", "Local de trabalho", "Horário", "Estado", "Fim do contrato",
+    "Fim do período experimental", "Data de saída", "Alerta (auto)", "Observações", "Última atualização"
+  ],
+  "Emergência": ["N.º de colaborador", "Nome do colaborador (auto)", "Contacto de emergência: nome", "Parentesco", "Telefone"],
+  "Formação": ["N.º de colaborador", "Nome do colaborador (auto)", "Nível académico", "Instituição de ensino", "Curso / Área", "Outras formações e certificados", "Línguas", "Experiência anterior"],
+  "Documentos": ["N.º de colaborador", "Nome do colaborador (auto)", "Cópia do BI", "Cópia do NUIT", "Currículo", "Certificados", "Fotografia tipo passe", "Contrato assinado", "Termo de confidencialidade", "Declaração de consentimento", "Em falta (auto)", "Link da pasta", "Data da última verificação"],
+  "Pagamentos": ["N.º de colaborador", "Nome do colaborador (auto)", "Forma de pagamento", "Banco / Operadora", "N.º da conta / Número M-Pesa", "Salário base (MZN)", "Subsídios (MZN)", "Total mensal (MZN, auto)"],
+  "Dependentes": ["N.º de colaborador", "Nome do colaborador (auto)", "Nome do dependente", "Parentesco", "Data de nascimento"],
+  "Histórico": ["Data da alteração", "N.º de colaborador", "Nome do colaborador (auto)", "Tipo de alteração", "Valor anterior", "Novo valor", "Registado por"]
 };
 
 function doPost(e) {
@@ -52,6 +70,28 @@ function doGet(e) {
   return jsonResponse(readAllSheetsPayload());
 }
 
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu("FatureAqui RH")
+    .addItem("Enviar agora para FatureAqui", "pushSheetsToFatureAqui")
+    .addItem("Ativar Sincronização Automática", "instalarAcionadorTempoReal")
+    .addToUi();
+}
+
+function instalarAcionadorTempoReal() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === "onFatureAquiEdit") {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger("onFatureAquiEdit")
+    .forSpreadsheet(SpreadsheetApp.getActive())
+    .onEdit()
+    .create();
+  SpreadsheetApp.getUi().alert("Sincronização automática em tempo real ativada com sucesso!");
+}
+
 /** Acionador instalável Ao Editar (On edit) */
 function onFatureAquiEdit(e) {
   var props = PropertiesService.getScriptProperties();
@@ -61,29 +101,25 @@ function onFatureAquiEdit(e) {
   pushSheetsToFatureAqui();
 }
 
-/** Pode também correr manualmente pelo menu do Sheets */
 function pushSheetsToFatureAqui() {
-  var payload = readAllSheetsPayload();
-  payload.action = "ingest_from_sheets";
-  payload.company_id = FATUREAQUI_CONFIG.COMPANY_ID;
-  payload.sync_secret = FATUREAQUI_CONFIG.SYNC_SECRET;
-  payload.replace_dependents = true;
+  try {
+    var payload = readAllSheetsPayload();
+    payload.action = "ingest_from_sheets";
+    payload.company_id = FATUREAQUI_CONFIG.COMPANY_ID;
+    payload.sync_secret = FATUREAQUI_CONFIG.SYNC_SECRET;
+    payload.replace_dependents = true;
 
-  var res = UrlFetchApp.fetch(FATUREAQUI_CONFIG.ENDPOINT_URL, {
-    method: "post",
-    contentType: "application/json",
-    headers: { "X-HR-Sync-Secret": FATUREAQUI_CONFIG.SYNC_SECRET },
-    payload: JSON.stringify(payload),
-    muteHttpExceptions: true
-  });
-  Logger.log("FatureAqui Sync: " + res.getResponseCode() + " " + res.getContentText());
-}
-
-function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu("FatureAqui RH")
-    .addItem("Enviar agora para FatureAqui", "pushSheetsToFatureAqui")
-    .addToUi();
+    var res = UrlFetchApp.fetch(FATUREAQUI_CONFIG.ENDPOINT_URL, {
+      method: "post",
+      contentType: "application/json",
+      headers: { "X-HR-Sync-Secret": FATUREAQUI_CONFIG.SYNC_SECRET },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+    Logger.log("FatureAqui Sync: " + res.getResponseCode() + " " + res.getContentText());
+  } catch (err) {
+    Logger.log("FatureAqui Sync Error: " + String(err));
+  }
 }
 
 function readSheetObjects(sheetName, headers) {
@@ -124,6 +160,43 @@ function readAllSheetsPayload() {
   };
 }
 
+function ensureSheetWithHeaders(ss, name) {
+  var sh = ss.getSheetByName(name);
+  var headers = SHEET_HEADERS[name] || [];
+  if (!sh) {
+    sh = ss.insertSheet(name);
+  }
+  if (headers.length > 0) {
+    var firstCell = sh.getRange(1, 1).getValue();
+    if (!firstCell) {
+      sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight("bold").setBackground("#ECFDF5");
+      sh.setFrozenRows(1);
+    }
+  }
+  return sh;
+}
+
+function applySheetFormulas(name, sh, count) {
+  if (count <= 0) return;
+  for (var idx = 0; idx < count; idx++) {
+    var r = idx + 2;
+    if (name === "Colaboradores") {
+      sh.getRange(r, 5).setFormula('=IF(D' + r + '="","",DATEDIF(D' + r + ',TODAY(),"Y"))');
+      sh.getRange(r, 30).setFormula('=IF(A' + r + '="","",IF(Z' + r + '<>"Ativo","",IF(AND(J' + r + '<>"",J' + r + '<TODAY()),"Documento expirado",IF(AND(AA' + r + '<>"",AA' + r + '<TODAY()),"Contrato terminado",IF(AND(J' + r + '<>"",J' + r + '-TODAY()<=60),"Documento expira em "&(J' + r + '-TODAY())&" dias",IF(AND(AA' + r + '<>"",AA' + r + '-TODAY()<=60),"Contrato termina em "&(AA' + r + '-TODAY())&" dias",IF(AND(AB' + r + '<>"",AB' + r + '>=TODAY(),AB' + r + '-TODAY()<=30),"Período experimental termina em "&(AB' + r + '-TODAY())&" dias","OK")))))))');
+    } else if (name === "Documentos") {
+      sh.getRange(r, 2).setFormula('=IF(A' + r + '="","",IFERROR(INDEX(Colaboradores!$B$2:$B$501,MATCH(A' + r + ',Colaboradores!$A$2:$A$501,0)),"N.º não encontrado"))');
+      sh.getRange(r, 11).setFormula('=IF(A' + r + '="","",COUNTIF(C' + r + ':J' + r + ',"<>Sim"))');
+    } else if (name === "Pagamentos") {
+      sh.getRange(r, 2).setFormula('=IF(A' + r + '="","",IFERROR(INDEX(Colaboradores!$B$2:$B$501,MATCH(A' + r + ',Colaboradores!$A$2:$A$501,0)),"N.º não encontrado"))');
+      sh.getRange(r, 8).setFormula('=IF(A' + r + '="","",N(F' + r + ')+N(G' + r + '))');
+    } else if (name === "Emergência" || name === "Formação" || name === "Dependentes") {
+      sh.getRange(r, 2).setFormula('=IF(A' + r + '="","",IFERROR(INDEX(Colaboradores!$B$2:$B$501,MATCH(A' + r + ',Colaboradores!$A$2:$A$501,0)),"N.º não encontrado"))');
+    } else if (name === "Histórico") {
+      sh.getRange(r, 3).setFormula('=IF(B' + r + '="","",IFERROR(INDEX(Colaboradores!$B$2:$B$501,MATCH(B' + r + ',Colaboradores!$A$2:$A$501,0)),"N.º não encontrado"))');
+    }
+  }
+}
+
 function writeSnapshotToSheets(sheets) {
   var props = PropertiesService.getScriptProperties();
   props.setProperty("FATUREAQUI_LOCK", "1");
@@ -140,15 +213,18 @@ function writeSnapshotToSheets(sheets) {
     ];
     for (var i = 0; i < defs.length; i++) {
       var def = defs[i];
+      if (!Object.prototype.hasOwnProperty.call(sheets, def.name)) {
+        continue;
+      }
       var rows = sheets[def.name] || [];
-      var sh = ss.getSheetByName(def.name);
-      if (!sh) sh = ss.insertSheet(def.name);
+      var sh = ensureSheetWithHeaders(ss, def.name);
       var maxRows = Math.max(sh.getLastRow(), 2);
       if (maxRows > 1) {
         sh.getRange(2, 1, maxRows - 1, def.cols).clearContent();
       }
       if (rows.length > 0) {
         sh.getRange(2, 1, rows.length, def.cols).setValues(rows);
+        applySheetFormulas(def.name, sh, rows.length);
       }
     }
     SpreadsheetApp.flush();

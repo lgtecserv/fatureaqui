@@ -25,7 +25,7 @@ function AdminConfiguracoesPage() {
     support_email: "",
     support_phone: "",
     free_plan_docs_limit: 5,
-    trial_days: 0,
+    trial_days: 7,
     default_tax_rate: 16.00,
     currency: "MZN",
     maintenance_mode: false,
@@ -54,7 +54,7 @@ function AdminConfiguracoesPage() {
         support_email: settings.support_email ?? "",
         support_phone: settings.support_phone ?? "",
         free_plan_docs_limit: settings.free_plan_docs_limit ?? 5,
-        trial_days: settings.trial_days ?? 0,
+        trial_days: settings.trial_days ?? 7,
         default_tax_rate: settings.default_tax_rate ?? 16.00,
         currency: settings.currency ?? "MZN",
         maintenance_mode: settings.maintenance_mode ?? false,
@@ -78,6 +78,8 @@ function AdminConfiguracoesPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["system-settings-global"] });
+      queryClient.invalidateQueries({ queryKey: ["system-settings"] });
+      queryClient.invalidateQueries({ queryKey: ["system-settings-public"] });
       toast.success(t("admin.save_success"));
     },
     onError: () => {

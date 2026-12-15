@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   KeyRound,
@@ -12,9 +12,18 @@ import {
   CheckCircle2,
   Copy,
   RefreshCw,
+  AlertCircle,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import type { Company, HrProfile } from "@/types";
+
+function formatEdgeFunctionError(err: unknown, rawDataError?: string): string {
+  const raw = rawDataError || (err instanceof Error ? err.message : String(err || ""));
+  if (/Failed to send a request to the Edge Function|FunctionsFetchError|404|Not Found/i.test(raw)) {
+    return "A função 'hr-account-manager' ainda não foi publicada no Supabase. Publique as Edge Functions e execute a migração SQL 0041/0042 (ou use apenas o PIN local).";
+  }
+  return raw || "Erro ao comunicar com o serviço de Recursos Humanos.";
+}
 
 export function HrProfileSetupAndLockCard({
   company,
@@ -44,10 +53,37 @@ export function HrProfileSetupAndLockCard({
     hrProfile?.restrict_salary_to_hr ?? true,
   );
   const [saving, setSaving] = useState(false);
+  const [edgeServiceOnline, setEdgeServiceOnline] = useState<boolean | null>(null);
 
   // PIN verification prompt state
   const [pinInput, setPinInput] = useState("");
   const [verifyingPin, setVerifyingPin] = useState(false);
+
+  const hasConfiguredPin = Boolean(hrProfile?.has_pin || hrProfile?.pin_hash);
+
+  useEffect(() => {
+    setHrName(hrProfile?.hr_name || "");
+    setHrEmail(hrProfile?.hr_email || "");
+    setHrPhone(hrProfile?.hr_phone || "");
+    setStrictHrOnly(hrProfile?.strict_hr_only ?? true);
+    setRestrictSalaryToHr(hrProfile?.restrict_salary_to_hr ?? true);
+  }, [hrProfile]);
+
+  useEffect(() => {
+    let active = true;
+    const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+    if (!baseUrl) return;
+    fetch(`${baseUrl}/functions/v1/hr-account-manager`, { method: "OPTIONS" })
+      .then((res) => {
+        if (active) setEdgeServiceOnline(res.status >= 200 && res.status < 400);
+      })
+      .catch(() => {
+        if (active) setEdgeServiceOnline(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleProvision = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,14 +110,42 @@ export function HrProfileSetupAndLockCard({
         },
       });
       if (error || data?.error) {
-        throw new Error(data?.error || error?.message || "Erro ao guardar perfil de RH.");
+        throw new Error(formatEdgeFunctionError(error, data?.error));
       }
       toast.success("Perfil de Recursos Humanos configurado com sucesso!");
       setPassword("");
       setPin("");
       onProfileChanged();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Falha ao configurar perfil RH.");
+      toast.error(formatEdgeFunctionError(err), { duration: 7000 });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSavePinOnlyFallback = async () => {
+    if (!pin.trim() && !hasConfiguredPin) {
+      toast.error("Defina um PIN numérico de 4 a 8 dígitos para ativar o bloqueio por PIN.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const { error } = await supabase.rpc("set_hr_profile_pin_flags", {
+        p_company_id: company.id,
+        p_hr_name: hrName.trim() || hrProfile?.hr_name || company.name || "Responsável RH",
+        p_hr_email: (hrEmail.trim() || company.email || "").toLowerCase(),
+        p_hr_phone: hrPhone.trim() || null,
+        p_pin: pin.trim() || null,
+        p_strict_hr_only: false,
+        p_restrict_salary_to_hr: false,
+        p_is_active: true,
+      });
+      if (error) throw error;
+      toast.success("Bloqueio por PIN de Recursos Humanos guardado na base de dados!");
+      setPin("");
+      onProfileChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao guardar PIN RH.");
     } finally {
       setSaving(false);
     }
@@ -100,12 +164,31 @@ export function HrProfileSetupAndLockCard({
         body: { action: "update_settings", ...updates },
       });
       if (error || data?.error) {
-        throw new Error(data?.error || error?.message || "Erro ao atualizar definições RH.");
+        // Clean SQL fallback for flag toggles when password change isn't needed
+        if (!updates.new_password && hrProfile) {
+          const { error: rpcErr } = await supabase.rpc("set_hr_profile_pin_flags", {
+            p_company_id: company.id,
+            p_hr_name: hrProfile.hr_name,
+            p_hr_email: hrProfile.hr_email,
+            p_hr_phone: hrProfile.hr_phone,
+            p_pin: updates.new_pin ?? null,
+            p_strict_hr_only: updates.strict_hr_only ?? hrProfile.strict_hr_only,
+            p_restrict_salary_to_hr:
+              updates.restrict_salary_to_hr ?? hrProfile.restrict_salary_to_hr,
+            p_is_active: updates.is_active ?? hrProfile.is_active,
+          });
+          if (!rpcErr) {
+            toast.success("Definições de acesso de RH atualizadas.");
+            onProfileChanged();
+            return;
+          }
+        }
+        throw new Error(formatEdgeFunctionError(error, data?.error));
       }
       toast.success("Definições de acesso de RH atualizadas.");
       onProfileChanged();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao atualizar RH.");
+      toast.error(formatEdgeFunctionError(err));
     } finally {
       setSaving(false);
     }
@@ -116,10 +199,27 @@ export function HrProfileSetupAndLockCard({
     if (!pinInput.trim()) return;
     setVerifyingPin(true);
     try {
+      // Try native SQL RPC first (zero external latency, works everywhere)
+      const { data: rpcData, error: rpcErr } = await supabase.rpc("verify_hr_pin_rpc", {
+        p_company_id: company.id,
+        p_pin: pinInput.trim(),
+      });
+      if (!rpcErr && rpcData) {
+        const res = rpcData as { valid?: boolean };
+        if (res.valid) {
+          toast.success("Sessão de RH desbloqueada.");
+          setPinInput("");
+          onPinUnlocked();
+        } else {
+          toast.error("PIN incorreto. Tente novamente.");
+        }
+        return;
+      }
+
       const { data, error } = await supabase.functions.invoke("hr-account-manager", {
         body: { action: "verify_pin", company_id: company.id, pin: pinInput.trim() },
       });
-      if (error) throw error;
+      if (error) throw new Error(formatEdgeFunctionError(error));
       if (data?.valid) {
         toast.success("Sessão de RH desbloqueada.");
         setPinInput("");
@@ -128,14 +228,14 @@ export function HrProfileSetupAndLockCard({
         toast.error("PIN incorreto. Tente novamente.");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao validar PIN.");
+      toast.error(formatEdgeFunctionError(err));
     } finally {
       setVerifyingPin(false);
     }
   };
 
   // PIN gate screen if configured and not yet unlocked in this browser session
-  if (hrProfile?.pin_hash && !pinUnlocked && (isHrAccount || !hrProfile.strict_hr_only)) {
+  if (hasConfiguredPin && !pinUnlocked && (isHrAccount || !hrProfile?.strict_hr_only)) {
     return (
       <div className="mx-auto max-w-md rounded-2xl border border-border bg-card p-6 sm:p-8 shadow-soft space-y-5 text-center">
         <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-primary/10 text-primary">
@@ -287,7 +387,6 @@ export function HrProfileSetupAndLockCard({
     );
   }
 
-  // Initial creation OR inline profile management form (shown when owner has not yet registered RH, or paused RH)
   return (
     <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-soft space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-border pb-4">
@@ -306,12 +405,44 @@ export function HrProfileSetupAndLockCard({
             </p>
           </div>
         </div>
-        {hrProfile?.is_active && (
-          <span className="inline-flex items-center gap-1 self-start rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-bold text-emerald-700">
-            <CheckCircle2 className="h-3.5 w-3.5" /> Perfil Ativo ({hrProfile.hr_email})
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          {edgeServiceOnline !== null && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                edgeServiceOnline
+                  ? "bg-emerald-500/12 text-emerald-700"
+                  : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+              }`}
+            >
+              {edgeServiceOnline ? (
+                <>
+                  <CheckCircle2 className="h-3 w-3" /> Serviço Contas RH: Online
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="h-3 w-3" /> Edge Function pendente no Supabase
+                </>
+              )}
+            </span>
+          )}
+          {hrProfile?.is_active && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary-soft px-3 py-1 text-xs font-bold text-primary">
+              <CheckCircle2 className="h-3.5 w-3.5" /> Perfil Ativo ({hrProfile.hr_email})
+            </span>
+          )}
+        </div>
       </div>
+
+      {edgeServiceOnline === false && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+          <div className="font-bold flex items-center gap-1.5">
+            <AlertCircle className="h-4 w-4 shrink-0" /> Serviço de criação automática de login (`hr-account-manager`) ainda não publicado no Supabase
+          </div>
+          <p>
+            Para criar a conta separada (e-mail + senha próprios), publique as Edge Functions <code>hr-account-manager</code> e <code>hr-sheets-sync</code> no Supabase. Entretanto, pode ativar já abaixo o <strong>Bloqueio por PIN na base de dados</strong>.
+          </p>
+        </div>
+      )}
 
       {isOwner && (
         <form onSubmit={handleProvision} className="space-y-4">
@@ -376,13 +507,13 @@ export function HrProfileSetupAndLockCard({
                 maxLength={8}
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
-                placeholder={hrProfile?.pin_hash ? "PIN já configurado" : "Ex: 4820"}
+                placeholder={hasConfiguredPin ? "PIN já configurado" : "Ex: 4820"}
                 className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl bg-muted/40 p-3 border border-border/70">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl bg-muted/40 p-3 border border-border/70">
             <div className="flex flex-col gap-2 sm:flex-row sm:gap-5">
               <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
                 <input
@@ -404,14 +535,27 @@ export function HrProfileSetupAndLockCard({
               </label>
             </div>
 
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground shadow-soft hover:opacity-95 disabled:opacity-60"
-            >
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-              {hrProfile ? "Atualizar Perfil RH" : "Criar Perfil RH"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {edgeServiceOnline === false && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSavePinOnlyFallback}
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-primary/40 bg-background px-4 text-xs font-bold text-primary hover:bg-primary-soft/30 disabled:opacity-60"
+                >
+                  <KeyRound className="h-3.5 w-3.5" /> Ativar Apenas PIN
+                </button>
+              )}
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground shadow-soft hover:opacity-95 disabled:opacity-60"
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                {hrProfile ? "Atualizar Perfil RH" : "Criar Perfil RH"}
+              </button>
+            </div>
           </div>
         </form>
       )}

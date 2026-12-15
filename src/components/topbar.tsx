@@ -8,9 +8,10 @@ interface TopbarProps {
   title: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  hideSearch?: boolean;
 }
 
-export function Topbar({ title, subtitle, actions }: TopbarProps) {
+export function Topbar({ title, subtitle, actions, hideSearch = false }: TopbarProps) {
   const { t } = useTranslation();
 
   return (
@@ -27,19 +28,21 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
           )}
         </div>
 
-        <div className="hidden items-center gap-2 md:flex">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="search"
-              placeholder="Buscar factura, cliente, produto…"
-              className="h-9 w-72 rounded-full border border-border bg-card pl-9 pr-4 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-            />
+        {!hideSearch && (
+          <div className="hidden items-center gap-2 xl:flex">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                placeholder="Buscar factura, cliente, produto…"
+                className="h-9 w-56 2xl:w-72 rounded-full border border-border bg-card pl-9 pr-4 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+            <button className="grid h-9 w-9 place-items-center rounded-full border border-border bg-card text-muted-foreground transition hover:border-primary/40 hover:text-foreground">
+              <HelpCircle className="h-4 w-4" />
+            </button>
           </div>
-          <button className="grid h-9 w-9 place-items-center rounded-full border border-border bg-card text-muted-foreground transition hover:border-primary/40 hover:text-foreground">
-            <HelpCircle className="h-4 w-4" />
-          </button>
-        </div>
+        )}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <NotificationsMenu />
           <LanguageSwitcher />

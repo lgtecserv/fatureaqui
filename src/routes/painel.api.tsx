@@ -3,6 +3,7 @@ import { Topbar } from "@/components/topbar";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
+import { useProPlan } from "@/hooks/use-pro-plan";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Code, Key, Copy, Plus, Trash2, ShieldAlert, Lock, ExternalLink, Webhook } from "lucide-react";
@@ -17,25 +18,7 @@ function ApiPage() {
   const [newKeyName, setNewKeyName] = useState("");
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
 
-  const { data: company } = useQuery({
-    queryKey: ["company", user?.id],
-    queryFn: async () => {
-      if (!user) return null;
-      const { data } = await supabase.from("companies").select("id").eq("user_id", user.id).single();
-      return data;
-    },
-    enabled: !!user
-  });
-
-  const { data: subscription } = useQuery({
-    queryKey: ["subscription", user?.id],
-    queryFn: async () => {
-      if (!user) return null;
-      const { data } = await supabase.from("subscriptions").select("status, valid_until").eq("user_id", user.id).maybeSingle();
-      return data;
-    },
-    enabled: !!user
-  });
+  const { company, isSubActive: isProActive } = useProPlan();
 
   const { data: apiKeys, isLoading: isLoadingKeys } = useQuery({
     queryKey: ["api-keys", company?.id],
@@ -52,10 +35,6 @@ function ApiPage() {
     },
     enabled: !!company
   });
-
-  const now = new Date();
-  const validUntil = subscription?.valid_until ? new Date(subscription.valid_until) : null;
-  const isProActive = (subscription?.status === "ativo" || subscription?.status === "active") && validUntil && now <= validUntil;
 
   const generateKeyMutation = useMutation({
     mutationFn: async (name: string) => {
@@ -123,12 +102,12 @@ function ApiPage() {
             <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-slate-100 text-slate-500">
               <Lock className="h-10 w-10" />
             </div>
-            <h2 className="mb-2 text-2xl font-bold text-foreground">Funcionalidade Exclusiva Pro</h2>
+            <h2 className="mb-2 text-2xl font-bold text-foreground">Funcionalidade Exclusiva Pro / Business</h2>
             <p className="mb-8 max-w-md text-muted-foreground">
-              A criação de Chaves de API e integrações com sistemas externos (como E-commerces e ERPs) está disponível apenas no plano Pro.
+              A criação de Chaves de API e integrações com sistemas externos (E-commerces e ERPs) está disponível nos planos pagos Pro e Business.
             </p>
             <Link to="/painel/assinatura" className="inline-flex h-11 items-center justify-center rounded-full bg-primary px-8 font-semibold text-primary-foreground transition-colors hover:bg-primary/90">
-              Fazer Upgrade para Pro
+              Ver Planos Pro & Business
             </Link>
           </div>
         </div>

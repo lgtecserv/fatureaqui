@@ -22,7 +22,7 @@ export const Route = createFileRoute("/painel")({
 function PainelLayout() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { user, loading } = useAuth();
+  const { user, loading, signOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { markAsRead } = useNotifications();
@@ -31,6 +31,7 @@ function PainelLayout() {
   const [blockReason, setBlockReason] = useState("");
   const [company, setCompany] = useState<Company | null>(null);
   const [isHrOnlyAccount, setIsHrOnlyAccount] = useState(false);
+  const [isHrPausedAccount, setIsHrPausedAccount] = useState(false);
   const initializedUserIdRef = useRef<string | null>(null);
 
   useRealtimeNotificationEffects(company?.id, false);
@@ -55,15 +56,29 @@ function PainelLayout() {
       initializedUserIdRef.current = user.id;
 
       // 1. Resolve Company via unified HR/Owner RPC first (never create duplicate companies for HR logins)
-      let painelCtx: { role?: string; company?: Company | null; hr_profile?: unknown } | null = null;
+      let painelCtx: {
+        role?: string;
+        is_paused?: boolean;
+        company?: Company | null;
+        hr_profile?: unknown;
+      } | null = null;
       try {
         const { data: rpcCtx, error: rpcErr } = await supabase.rpc("get_my_painel_context");
         if (!rpcErr && rpcCtx) {
-          painelCtx = rpcCtx as { role?: string; company?: Company | null; hr_profile?: unknown };
+          painelCtx = rpcCtx as {
+            role?: string;
+            is_paused?: boolean;
+            company?: Company | null;
+            hr_profile?: unknown;
+          };
         }
       } catch {
-        // Fallback when migration 0041 is not yet applied
+        // Fallback when migration 0041/0042 is not yet applied
       }
+
+      const metadataHrRole =
+        user.user_metadata?.account_role === "hr_manager" ||
+        Boolean(user.user_metadata?.hr_company_id);
 
       const [companyRes, settingsRes] = await Promise.all([
         painelCtx?.company
@@ -80,8 +95,10 @@ function PainelLayout() {
           .maybeSingle(),
       ]);
 
-      const hrAccountMode = painelCtx?.role === "hr_manager";
+      const hrAccountMode = painelCtx?.role === "hr_manager" || (!companyRes.data && metadataHrRole);
+      const hrPausedMode = Boolean(painelCtx?.is_paused) || (metadataHrRole && !painelCtx?.company);
       setIsHrOnlyAccount(hrAccountMode);
+      setIsHrPausedAccount(hrPausedMode);
 
       let company = companyRes.data;
       const settings = settingsRes.data;
@@ -95,7 +112,7 @@ function PainelLayout() {
         .maybeSingle();
       const subscription = subscriptionRes.data;
 
-      if (!company && !companyRes.error && !hrAccountMode) {
+      if (!company && !companyRes.error && !hrAccountMode && !metadataHrRole) {
         const { data: newCompany } = await supabase.from("companies").insert({
           user_id: user.id,
           name: user.user_metadata?.full_name ? `Empresa de ${user.user_metadata.full_name.split(' ')[0]}` : "A Minha Empresa",
@@ -176,20 +193,24 @@ function PainelLayout() {
           return;
         }
 
-        const hasActivePro = subscription && 
-                             (subscription.status === "ativo" || subscription.status === "active") && 
-                             subscription.valid_until && 
-                             new Date(subscription.valid_until) > new Date();
+        const subPlan = String(subscription?.plan_type || "").toLowerCase();
+        const hasActivePaidSub =
+          subscription &&
+          (subPlan === "pro" || subPlan === "business") &&
+          (subscription.status === "ativo" || subscription.status === "active") &&
+          subscription.valid_until &&
+          new Date(subscription.valid_until) > new Date();
 
-        // Se tem Pro ativo, não há limites.
-        if (!hasActivePro && company?.id) {
-          // A. Verificar Tempo (Trial Days)
+        // Se tem Pro ou Business ativo, não há limites.
+        if (!hasActivePaidSub && company?.id) {
+          // A. Verificar Tempo (Trial Days - padrão 7 dias)
           const daysSinceRegistration = company?.created_at
             ? differenceInDays(new Date(), new Date(company.created_at))
             : 0;
-          const trialLimit = settings?.trial_days || 30; // Predefinição 30 dias se nulo
+          const trialLimit =
+            typeof settings?.trial_days === "number" ? settings.trial_days : 7;
 
-          if (daysSinceRegistration > trialLimit) {
+          if (trialLimit <= 0 || daysSinceRegistration > trialLimit) {
             setIsBlocked(true);
             setBlockReason(t("layout.trial_expired", { days: trialLimit }));
           } else {
@@ -206,7 +227,10 @@ function PainelLayout() {
               .lte("date", endOfMonth);
 
             const currentDocs = count || 0;
-            const docLimit = settings?.free_plan_docs_limit || 5;
+            const docLimit =
+              typeof settings?.free_plan_docs_limit === "number"
+                ? settings.free_plan_docs_limit
+                : 5;
 
             // Se for 0, é ilimitado (nas configs do admin).
             if (docLimit > 0 && currentDocs >= docLimit) {
@@ -269,6 +293,29 @@ function PainelLayout() {
     );
   }
 
+  if (isHrPausedAccount) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-4">
+        <div className="max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-soft space-y-4">
+          <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-amber-500/15 text-amber-700">
+            <ShieldAlertIcon />
+          </div>
+          <h2 className="text-xl font-bold text-foreground">Perfil de RH Pausado</h2>
+          <p className="text-sm text-muted-foreground">
+            O acesso desta conta de Recursos Humanos encontra-se temporariamente desativado pelo administrador da empresa.
+          </p>
+          <button
+            type="button"
+            onClick={() => signOut()}
+            className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground hover:opacity-95"
+          >
+            Terminar Sessão
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <SidebarProvider>
       <div className="flex min-h-screen w-full bg-background">
@@ -303,5 +350,15 @@ function PainelLayout() {
         </SidebarInset>
       </div>
     </SidebarProvider>
+  );
+}
+
+function ShieldAlertIcon() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+      <path d="M12 8v4" />
+      <path d="M12 16h.01" />
+    </svg>
   );
 }

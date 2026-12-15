@@ -49,19 +49,23 @@ function AdminMarketingPage() {
         .select("trial_days")
         .limit(1)
         .single();
-      const trialDays = settings?.trial_days || 30;
+      const trialDays = typeof settings?.trial_days === "number" ? settings.trial_days : 7;
 
       return filteredComps.map(comp => {
         const subscription = subs?.find(s => s.user_id === comp.user_id);
-        const isPro = subscription?.plan_type === 'pro' && subscription?.status === 'ativo';
-        
+        const plan = (subscription?.plan_type || "").toLowerCase();
+        const statusLower = (subscription?.status || "").toLowerCase();
+        const isPaidActive =
+          (plan === "pro" || plan === "business") &&
+          (statusLower === "ativo" || statusLower === "active") &&
+          (!subscription?.valid_until || new Date(subscription.valid_until) > new Date());
+
         const created = new Date(comp.created_at);
         created.setDate(created.getDate() + trialDays);
-        const expired = !isPro && created < new Date();
-        const isTrial = !isPro && !expired;
+        const expired = !isPaidActive && (trialDays <= 0 || created < new Date());
 
         let status: "active" | "expired" | "trial" = "trial";
-        if (isPro) status = "active";
+        if (isPaidActive) status = "active";
         else if (expired) status = "expired";
 
         return {

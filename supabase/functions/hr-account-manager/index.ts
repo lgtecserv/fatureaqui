@@ -21,6 +21,9 @@ serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
+  if (req.method === "GET") {
+    return jsonRes({ ok: true, service: "hr-account-manager" });
+  }
   if (req.method !== "POST") {
     return jsonRes({ error: "Method not allowed" }, 405);
   }
@@ -89,6 +92,22 @@ serve(async (req) => {
     }
 
     const companyId = ownedCompany.id;
+
+    // Enforce Plano Business access server-side when 0043 RPC is deployed
+    const { data: hasBiz, error: bizErr } = await adminClient.rpc(
+      "company_has_business_access",
+      { p_company_id: companyId },
+    );
+    if (!bizErr && hasBiz === false) {
+      return jsonRes(
+        {
+          error:
+            "O módulo de Recursos Humanos e o Perfil exclusivo RH requerem o Plano Business ativo.",
+        },
+        403,
+      );
+    }
+
     const { data: existingProfile } = await adminClient
       .from("hr_profiles")
       .select("*")
@@ -128,20 +147,29 @@ serve(async (req) => {
           );
         }
 
-        // Check if auth user exists before creating
-        const { data: listData } = await adminClient.auth.admin.listUsers({
-          page: 1,
-          perPage: 1000,
-        });
-        const matched = (listData?.users || []).find(
-          (u) => (u.email || "").toLowerCase() === hrEmail,
+        // Scalable auth lookup via RPC first; falls back to paginated listUsers if 0042 not yet applied
+        let matchedUser: { id: string; user_metadata?: Record<string, unknown> } | null = null;
+        const { data: lookupUid, error: lookupErr } = await adminClient.rpc(
+          "find_auth_user_id_by_email",
+          { p_email: hrEmail },
         );
+        if (!lookupErr && lookupUid) {
+          const { data: gotUser } = await adminClient.auth.admin.getUserById(String(lookupUid));
+          if (gotUser?.user) matchedUser = gotUser.user;
+        } else if (lookupErr) {
+          const { data: listData } = await adminClient.auth.admin.listUsers({
+            page: 1,
+            perPage: 1000,
+          });
+          matchedUser =
+            (listData?.users || []).find((u) => (u.email || "").toLowerCase() === hrEmail) || null;
+        }
 
-        if (matched) {
+        if (matchedUser) {
           const { data: otherOwned } = await adminClient
             .from("companies")
             .select("id")
-            .eq("user_id", matched.id)
+            .eq("user_id", matchedUser.id)
             .maybeSingle();
           if (otherOwned) {
             return jsonRes(
@@ -156,7 +184,7 @@ serve(async (req) => {
           const { data: otherHr } = await adminClient
             .from("hr_profiles")
             .select("company_id")
-            .eq("hr_user_id", matched.id)
+            .eq("hr_user_id", matchedUser.id)
             .maybeSingle();
           if (otherHr && otherHr.company_id !== companyId) {
             return jsonRes(
@@ -165,18 +193,18 @@ serve(async (req) => {
             );
           }
 
-          const { error: updErr } = await adminClient.auth.admin.updateUserById(matched.id, {
+          const { error: updErr } = await adminClient.auth.admin.updateUserById(matchedUser.id, {
             password,
             email_confirm: true,
             user_metadata: {
-              ...matched.user_metadata,
+              ...matchedUser.user_metadata,
               full_name: hrName,
               hr_company_id: companyId,
               account_role: "hr_manager",
             },
           });
           if (updErr) throw updErr;
-          hrUserId = matched.id;
+          hrUserId = matchedUser.id;
         } else {
           const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
             email: hrEmail,
@@ -240,7 +268,12 @@ serve(async (req) => {
         .single();
 
       if (saveErr) throw saveErr;
-      return jsonRes({ ok: true, profile: savedProfile });
+      const safeProfile = {
+        ...savedProfile,
+        pin_hash: undefined,
+        has_pin: Boolean(savedProfile.pin_hash),
+      };
+      return jsonRes({ ok: true, profile: safeProfile });
     }
 
     if (action === "update_settings") {
@@ -295,7 +328,12 @@ serve(async (req) => {
         .single();
 
       if (updErr) throw updErr;
-      return jsonRes({ ok: true, profile: updated });
+      const safeUpdated = {
+        ...updated,
+        pin_hash: undefined,
+        has_pin: Boolean(updated.pin_hash),
+      };
+      return jsonRes({ ok: true, profile: safeUpdated });
     }
 
     return jsonRes({ error: "Ação desconhecida." }, 400);

@@ -29,34 +29,45 @@ function AdminDashboardPage() {
         .select("*", { count: "exact", head: true })
         .gte("created_at", startOfMonth.toISOString());
 
-      // 3. MRR Calculation (using active status in PT/EN and configured pro_price)
+      // 3. MRR Calculation (active Pro + active Business using configured live pricing)
       const [{ data: subscriptions }, { data: settings }] = await Promise.all([
         supabase
           .from("subscriptions")
-          .select("plan_type, status")
-          .in("status", ["ativo", "active"])
-          .eq("plan_type", "pro"),
+          .select("plan_type, status, valid_until")
+          .in("status", ["ativo", "active"]),
         supabase
           .from("system_settings")
-          .select("pro_price")
+          .select("pro_price, business_price")
           .eq("id", "00000000-0000-0000-0000-000000000001")
           .maybeSingle(),
       ]);
 
-      const proPrice = Number(settings?.pro_price) || 499.0;
-      const activeProCount = subscriptions?.length || 0;
-      const mrr = activeProCount * proPrice;
+      const now = new Date();
+      const proPrice = Number(settings?.pro_price) || 599.0;
+      const businessPrice = Number(settings?.business_price) || 1500.0;
+      const activeSubs = (subscriptions || []).filter(
+        (s) => s.valid_until && new Date(s.valid_until) > now,
+      );
+      const activeProCount = activeSubs.filter(
+        (s) => (s.plan_type || "").toLowerCase() === "pro",
+      ).length;
+      const activeBusinessCount = activeSubs.filter(
+        (s) => (s.plan_type || "").toLowerCase() === "business",
+      ).length;
+      const mrr = activeProCount * proPrice + activeBusinessCount * businessPrice;
 
       // 4. System Status (simple ping)
       const { error } = await supabase.from("companies").select("id").limit(1);
-      
+
       return {
         totalCompanies: totalCompanies || 0,
         newCompanies: newCompanies || 0,
         mrr,
         proPrice,
+        businessPrice,
         activeProCount,
-        systemStatus: error ? "degraded" : "operational"
+        activeBusinessCount,
+        systemStatus: error ? "degraded" : "operational",
       };
     },
     refetchInterval: 30000, // Refresh every 30 seconds
@@ -84,7 +95,9 @@ function AdminDashboardPage() {
               <div className="text-2xl font-bold text-slate-900">
                 {new Intl.NumberFormat("pt-MZ", { style: "currency", currency: "MZN" }).format(metrics?.mrr || 0)}
               </div>
-              <p className="text-xs text-muted-foreground mt-1">{t("admin.pro_subs")} {metrics?.activeProCount || 0}</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                Pro: {metrics?.activeProCount || 0} · Business: {metrics?.activeBusinessCount || 0}
+              </p>
             </CardContent>
           </Card>
 

@@ -37,12 +37,29 @@ export function HrSheetsSyncPanel({
   const [saving, setSaving] = useState(false);
   const [syncingDir, setSyncingDir] = useState<"push" | "pull" | null>(null);
   const [showScriptCode, setShowScriptCode] = useState(false);
+  const [sheetsEdgeOnline, setSheetsEdgeOnline] = useState<boolean | null>(null);
 
   useEffect(() => {
     setSheetUrl(connection?.spreadsheet_url || "");
     setAppsScriptUrl(connection?.apps_script_webhook_url || "");
     setAutoSync(connection?.auto_sync_enabled ?? true);
   }, [connection]);
+
+  useEffect(() => {
+    let active = true;
+    const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+    if (!baseUrl) return;
+    fetch(`${baseUrl}/functions/v1/hr-sheets-sync`, { method: "OPTIONS" })
+      .then((res) => {
+        if (active) setSheetsEdgeOnline(res.status >= 200 && res.status < 400);
+      })
+      .catch(() => {
+        if (active) setSheetsEdgeOnline(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || "";
   const endpointUrl = `${supabaseUrl}/functions/v1/hr-sheets-sync`;
@@ -109,7 +126,13 @@ export function HrSheetsSyncPanel({
         body: { action, company_id: companyId },
       });
       if (error || data?.error) {
-        throw new Error(data?.error || error?.message || "Erro na sincronização.");
+        const rawMsg = data?.error || error?.message || "Erro na sincronização.";
+        if (/Failed to send a request to the Edge Function|404|Not Found/i.test(rawMsg)) {
+          throw new Error(
+            "A função 'hr-sheets-sync' ainda não foi publicada no Supabase. Publique as Edge Functions para ativar a sincronização bidirecional.",
+          );
+        }
+        throw new Error(rawMsg);
       }
       if (data?.skipped && data?.reason === "no_webhook_url") {
         toast.warning("Configure primeiro o URL da App da Web do Google Apps Script.");
@@ -154,13 +177,26 @@ export function HrSheetsSyncPanel({
             </div>
           </div>
 
-          {connection?.last_synced_at && (
-            <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-primary-soft px-3 py-1 text-xs font-bold text-primary">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Última sincronização:{" "}
-              {new Date(connection.last_synced_at).toLocaleString("pt-PT")}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2 self-start">
+            {sheetsEdgeOnline !== null && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  sheetsEdgeOnline
+                    ? "bg-emerald-500/12 text-emerald-700"
+                    : "bg-amber-500/15 text-amber-800"
+                }`}
+              >
+                {sheetsEdgeOnline ? "Sincronizador: Online" : "Sincronizador: Pendente deploy no Supabase"}
+              </span>
+            )}
+            {connection?.last_synced_at && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-soft px-3 py-1 text-xs font-bold text-primary">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Última sincronização:{" "}
+                {new Date(connection.last_synced_at).toLocaleString("pt-PT")}
+              </span>
+            )}
+          </div>
         </div>
 
         <form onSubmit={handleSave} className="space-y-4">
@@ -279,7 +315,7 @@ export function HrSheetsSyncPanel({
               Clique em <strong>Implementar → Nova implementação → App da Web</strong> (Executar como: <em>Eu</em> · Acesso: <em>Qualquer pessoa</em>) e cole o URL gerado no campo acima.
             </li>
             <li>
-              Em <strong>Acionadores (Relógio/Triggers)</strong> no Apps Script, adicione <code>onFatureAquiEdit</code> com evento <strong>Ao editar</strong> para que toda alteração lá atualize aqui na hora!
+              No Google Sheets, abra o menu <strong>FatureAqui RH → Ativar Sincronização Automática</strong> (ou em Acionadores configure <code>onFatureAquiEdit</code> no evento <strong>Ao editar</strong>) para que qualquer alteração lá atualize aqui na hora!
             </li>
           </ol>
 

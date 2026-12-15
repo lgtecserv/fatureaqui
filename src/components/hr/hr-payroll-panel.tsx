@@ -4,10 +4,13 @@ import {
   CalendarClock,
   CheckCircle2,
   Download,
+  Edit3,
   Loader2,
   Play,
   Receipt,
+  Save,
   Wallet,
+  X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { MT } from "@/lib/format";
@@ -59,6 +62,12 @@ export function HrPayrollPanel({
   const [processing, setProcessing] = useState(false);
   const [scheduling, setScheduling] = useState(false);
 
+  // Inline item editor state
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editBonus, setEditBonus] = useState("0");
+  const [editDeduct, setEditDeduct] = useState("0");
+  const [savingItem, setSavingItem] = useState(false);
+
   const selectedRun = useMemo(
     () => payrollRuns.find((r) => r.period_month === month && r.period_year === year) || null,
     [payrollRuns, month, year],
@@ -76,6 +85,22 @@ export function HrPayrollPanel({
 
   const empMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
 
+  const syncLinkedScheduleTotals = async (
+    scheduleId: string | null | undefined,
+    totals: { gross: number; inssEmp: number; inssEr: number; irps: number; net: number },
+  ) => {
+    if (!scheduleId) return;
+    await supabase
+      .from("payment_schedules")
+      .update({
+        amount: Math.max(1, totals.net),
+        notes: `Bruto: ${MT(totals.gross)} · INSS (3%+4%): ${MT(
+          totals.inssEmp + totals.inssEr,
+        )} · IRPS: ${MT(totals.irps)}`,
+      })
+      .eq("id", scheduleId);
+  };
+
   const handleGenerateRun = async () => {
     if (activeEmployees.length === 0) {
       toast.error("Não existem colaboradores ativos para processar a folha.");
@@ -83,6 +108,7 @@ export function HrPayrollPanel({
     }
     setProcessing(true);
     try {
+      const prevItemsByEmp = new Map(selectedItems.map((i) => [i.employee_id, i]));
       const itemsToInsert = activeEmployees.map((emp) => {
         const pay = paymentsByEmp[emp.id] || {
           base_salary: 0,
@@ -93,7 +119,10 @@ export function HrPayrollPanel({
           payment_method: "Banco",
           account_number: "",
         };
-        const breakdown = computeMozPayrollBreakdown(pay, 0, 0);
+        const prev = prevItemsByEmp.get(emp.id);
+        const bonus = prev ? Number(prev.overtime_bonus || 0) : 0;
+        const deduct = prev ? Number(prev.deductions || 0) : 0;
+        const breakdown = computeMozPayrollBreakdown(pay, bonus, deduct);
         return {
           company_id: company.id,
           employee_id: emp.id,
@@ -101,8 +130,8 @@ export function HrPayrollPanel({
           employee_name: emp.full_name,
           base_salary: breakdown.base,
           allowances: breakdown.allowances,
-          overtime_bonus: 0,
-          deductions: 0,
+          overtime_bonus: bonus,
+          deductions: deduct,
           gross_salary: breakdown.gross,
           inss_employee: breakdown.inssEmployee,
           inss_employer: breakdown.inssEmployer,
@@ -110,7 +139,7 @@ export function HrPayrollPanel({
           net_salary: breakdown.net,
           payment_method: pay.payment_method || "Banco",
           account_number: pay.account_number || null,
-          is_paid: false,
+          is_paid: prev ? prev.is_paid : false,
         };
       });
 
@@ -128,7 +157,7 @@ export function HrPayrollPanel({
             period_month: month,
             period_year: year,
             title: `Folha Salarial · ${PT_MONTHS[month - 1]} ${year}`,
-            status: "processado",
+            status: selectedRun?.status || "processado",
             total_gross: totalGross,
             total_inss_employee: totalInssEmp,
             total_inss_employer: totalInssEr,
@@ -148,6 +177,14 @@ export function HrPayrollPanel({
         .insert(itemsToInsert.map((i) => ({ ...i, payroll_run_id: run.id })));
       if (itemsErr) throw itemsErr;
 
+      await syncLinkedScheduleTotals(run.payment_schedule_id, {
+        gross: totalGross,
+        inssEmp: totalInssEmp,
+        inssEr: totalInssEr,
+        irps: totalIrps,
+        net: totalNet,
+      });
+
       toast.success(
         `Folha de ${PT_MONTHS[month - 1]} ${year} processada (${itemsToInsert.length} colaboradores)!`,
       );
@@ -159,11 +196,92 @@ export function HrPayrollPanel({
     }
   };
 
+  const handleSaveItemAdjustment = async (item: HrPayrollItem) => {
+    if (!selectedRun) return;
+    setSavingItem(true);
+    try {
+      const bonus = Math.max(0, Number(editBonus) || 0);
+      const deduct = Math.max(0, Number(editDeduct) || 0);
+      const pay = paymentsByEmp[item.employee_id] || {
+        base_salary: item.base_salary,
+        allowances: item.allowances,
+        inss_employee_pct: 3,
+        inss_employer_pct: 4,
+        irps_monthly: 0,
+      };
+      const breakdown = computeMozPayrollBreakdown(pay, bonus, deduct);
+
+      const { error: upErr } = await supabase
+        .from("hr_payroll_items")
+        .update({
+          overtime_bonus: bonus,
+          deductions: deduct,
+          gross_salary: breakdown.gross,
+          inss_employee: breakdown.inssEmployee,
+          inss_employer: breakdown.inssEmployer,
+          irps_amount: breakdown.irps,
+          net_salary: breakdown.net,
+        })
+        .eq("id", item.id);
+      if (upErr) throw upErr;
+
+      const updatedItems = selectedItems.map((it) =>
+        it.id === item.id
+          ? {
+              ...it,
+              overtime_bonus: bonus,
+              deductions: deduct,
+              gross_salary: breakdown.gross,
+              inss_employee: breakdown.inssEmployee,
+              inss_employer: breakdown.inssEmployer,
+              irps_amount: breakdown.irps,
+              net_salary: breakdown.net,
+            }
+          : it,
+      );
+
+      const totalGross = updatedItems.reduce((s, x) => s + Number(x.gross_salary), 0);
+      const totalInssEmp = updatedItems.reduce((s, x) => s + Number(x.inss_employee), 0);
+      const totalInssEr = updatedItems.reduce((s, x) => s + Number(x.inss_employer), 0);
+      const totalIrps = updatedItems.reduce((s, x) => s + Number(x.irps_amount), 0);
+      const totalNet = updatedItems.reduce((s, x) => s + Number(x.net_salary), 0);
+
+      await supabase
+        .from("hr_payroll_runs")
+        .update({
+          total_gross: totalGross,
+          total_inss_employee: totalInssEmp,
+          total_inss_employer: totalInssEr,
+          total_irps: totalIrps,
+          total_net: totalNet,
+        })
+        .eq("id", selectedRun.id);
+
+      await syncLinkedScheduleTotals(selectedRun.payment_schedule_id, {
+        gross: totalGross,
+        inssEmp: totalInssEmp,
+        inssEr: totalInssEr,
+        irps: totalIrps,
+        net: totalNet,
+      });
+
+      toast.success(`Valores de ${item.employee_name} atualizados.`);
+      setEditingItemId(null);
+      onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao atualizar rubrica salarial.");
+    } finally {
+      setSavingItem(false);
+    }
+  };
+
   const handleSchedulePayrollPayment = async () => {
     if (!selectedRun) return;
     setScheduling(true);
     try {
-      const dueIso = `${selectedRun.period_year}-${String(selectedRun.period_month).padStart(2, "0")}-28`;
+      const lastDayOfMonth = new Date(selectedRun.period_year, selectedRun.period_month, 0).getDate();
+      const payDay = Math.min(28, lastDayOfMonth);
+      const dueIso = `${selectedRun.period_year}-${String(selectedRun.period_month).padStart(2, "0")}-${String(payDay).padStart(2, "0")}`;
       const { data: sched, error: sErr } = await supabase
         .from("payment_schedules")
         .insert({
@@ -223,7 +341,7 @@ export function HrPayrollPanel({
             <Wallet className="h-5 w-5 text-primary" /> Processamento Salarial Mensal (INSS + IRPS)
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Cálculo automático de salário líquido, INSS (3% colaborador / 4% patronal), estimativa IRPS, recibos individuais em PDF e agendamento financeiro.
+            Cálculo automático de salário líquido, INSS (3% colaborador / 4% patronal), estimativa IRPS, ajustes de bónus/descontos, recibos em PDF e agendamento financeiro.
           </p>
         </div>
 
@@ -301,7 +419,7 @@ export function HrPayrollPanel({
                 <strong className="text-primary">{selectedRun.status.toUpperCase()}</strong>
               </span>
               <div className="flex flex-wrap gap-2">
-                {!selectedRun.payment_schedule_id && (
+                {!selectedRun.payment_schedule_id ? (
                   <button
                     type="button"
                     disabled={scheduling}
@@ -311,6 +429,10 @@ export function HrPayrollPanel({
                     {scheduling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarClock className="h-3.5 w-3.5" />}
                     Agendar em Pagamentos
                   </button>
+                ) : (
+                  <span className="inline-flex h-8 items-center gap-1 rounded-full bg-primary-soft px-3 text-[11px] font-bold text-primary">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Agendado na Agenda
+                  </span>
                 )}
                 {selectedRun.status !== "pago" && (
                   <button
@@ -329,45 +451,126 @@ export function HrPayrollPanel({
                 <thead className="bg-muted/40 text-left uppercase text-[10px] text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3">Colaborador</th>
-                    <th className="px-4 py-3 text-right">Base + Sub.</th>
+                    <th className="px-4 py-3 text-right">Bruto (+Bónus / -Desc.)</th>
                     <th className="px-4 py-3 text-right">INSS (3%)</th>
                     <th className="px-4 py-3 text-right">IRPS</th>
                     <th className="px-4 py-3 text-right">Líquido</th>
                     <th className="px-4 py-3">Via</th>
-                    <th className="px-4 py-3 text-right">Recibo PDF</th>
+                    <th className="px-4 py-3 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {selectedItems.map((it) => (
-                    <tr key={it.id} className="hover:bg-muted/30">
-                      <td className="px-4 py-3">
-                        <div className="font-bold text-foreground">{it.employee_name}</div>
-                        <div className="font-mono text-[11px] text-muted-foreground">{it.employee_code}</div>
-                      </td>
-                      <td className="px-4 py-3 text-right tabular">{MT(it.gross_salary)}</td>
-                      <td className="px-4 py-3 text-right tabular text-muted-foreground">{MT(it.inss_employee)}</td>
-                      <td className="px-4 py-3 text-right tabular text-muted-foreground">{MT(it.irps_amount)}</td>
-                      <td className="px-4 py-3 text-right tabular font-bold text-primary">{MT(it.net_salary)}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{it.payment_method || "Banco"}</td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await exportEmployeePayslipPdf({
-                              company,
-                              employee: empMap.get(it.employee_id) || null,
-                              run: selectedRun,
-                              item: it,
-                            });
-                            toast.success(`Recibo de ${it.employee_name} preparado!`);
-                          }}
-                          className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-3 font-semibold hover:border-primary/40"
-                        >
-                          <Download className="h-3.5 w-3.5 text-primary" /> PDF
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {selectedItems.map((it) => {
+                    const isEditing = editingItemId === it.id;
+                    return (
+                      <tr key={it.id} className="hover:bg-muted/30">
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-foreground">{it.employee_name}</div>
+                          <div className="font-mono text-[11px] text-muted-foreground">{it.employee_code}</div>
+                        </td>
+                        <td className="px-4 py-3 text-right tabular">
+                          {isEditing ? (
+                            <div className="inline-flex flex-col gap-1 items-end">
+                              <label className="text-[10px] text-muted-foreground">
+                                Bónus/H.Ext:
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={editBonus}
+                                  onChange={(e) => setEditBonus(e.target.value)}
+                                  className="ml-1 w-20 rounded border border-border bg-background px-1.5 py-0.5 text-right text-xs"
+                                />
+                              </label>
+                              <label className="text-[10px] text-muted-foreground">
+                                Descontos:
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={editDeduct}
+                                  onChange={(e) => setEditDeduct(e.target.value)}
+                                  className="ml-1 w-20 rounded border border-border bg-background px-1.5 py-0.5 text-right text-xs"
+                                />
+                              </label>
+                            </div>
+                          ) : (
+                            <div>
+                              <div>{MT(it.gross_salary)}</div>
+                              {(it.overtime_bonus > 0 || it.deductions > 0) && (
+                                <div className="text-[10px] text-muted-foreground">
+                                  {it.overtime_bonus > 0 ? `+${MT(it.overtime_bonus)} ` : ""}
+                                  {it.deductions > 0 ? `-${MT(it.deductions)}` : ""}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular text-muted-foreground">{MT(it.inss_employee)}</td>
+                        <td className="px-4 py-3 text-right tabular text-muted-foreground">{MT(it.irps_amount)}</td>
+                        <td className="px-4 py-3 text-right tabular font-bold text-primary">{MT(it.net_salary)}</td>
+                        <td className="px-4 py-3 text-muted-foreground">{it.payment_method || "Banco"}</td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {isEditing ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={savingItem}
+                                  onClick={() => handleSaveItemAdjustment(it)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3 text-[11px] font-bold text-primary-foreground"
+                                >
+                                  {savingItem ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Save className="h-3 w-3" />
+                                  )}
+                                  Guardar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingItemId(null)}
+                                  className="p-1.5 rounded-full border border-border text-muted-foreground hover:text-foreground"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                {selectedRun.status !== "pago" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingItemId(it.id);
+                                      setEditBonus(String(it.overtime_bonus || 0));
+                                      setEditDeduct(String(it.deductions || 0));
+                                    }}
+                                    className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-2.5 text-[11px] font-semibold hover:border-primary/40"
+                                    title="Ajustar bónus/descontos"
+                                  >
+                                    <Edit3 className="h-3 w-3" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await exportEmployeePayslipPdf({
+                                      company,
+                                      employee: empMap.get(it.employee_id) || null,
+                                      run: selectedRun,
+                                      item: it,
+                                    });
+                                    toast.success(`Recibo de ${it.employee_name} preparado!`);
+                                  }}
+                                  className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-3 font-semibold hover:border-primary/40"
+                                >
+                                  <Download className="h-3.5 w-3.5 text-primary" /> PDF
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

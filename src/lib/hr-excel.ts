@@ -278,10 +278,21 @@ export async function parseHrExcelFile(file: File): Promise<ParsedHrWorkbook> {
   if (docSheet) {
     for (const r of sheetToNormalizedRows(XLSX, docSheet)) {
       const code = String(pick(r, "N de colaborador", "Codigo") || "").trim();
-      const hasAnyFlag =
-        pick(r, "Copia do BI") !== undefined ||
-        pick(r, "Copia do NUIT") !== undefined ||
-        pick(r, "Contrato assinado") !== undefined;
+      const docCols = [
+        pick(r, "Copia do BI"),
+        pick(r, "Copia do NUIT"),
+        pick(r, "Curriculo", "CV"),
+        pick(r, "Certificados"),
+        pick(r, "Fotografia tipo passe", "Foto"),
+        pick(r, "Contrato assinado"),
+        pick(r, "Termo de confidencialidade", "NDA"),
+        pick(r, "Declaracao de consentimento", "Consentimento"),
+        pick(r, "Link da pasta", "Pasta", "Link"),
+        pick(r, "Data da ultima verificacao"),
+      ];
+      const hasAnyFlag = docCols.some(
+        (v) => v !== undefined && String(v).trim() !== "",
+      );
       if (!code || !hasAnyFlag) continue;
       documents.push({
         employee_code: code,

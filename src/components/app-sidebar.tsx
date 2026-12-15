@@ -41,7 +41,7 @@ interface SidebarNavItem {
   url: string;
   icon: LucideIcon;
   isBeta?: boolean;
-  requiresPro?: boolean;
+  requiresPlan?: "pro" | "business";
 }
 
 const mainItems: SidebarNavItem[] = [
@@ -69,6 +69,7 @@ const mainItems: SidebarNavItem[] = [
     title: "Recursos Humanos",
     url: "/painel/rh",
     icon: UserCheck,
+    requiresPlan: "business",
   },
   {
     translationKey: "sidebar.products",
@@ -81,7 +82,7 @@ const mainItems: SidebarNavItem[] = [
     title: "Contratos (IA)",
     url: "/painel/contratos",
     icon: FileSignature,
-    requiresPro: true,
+    requiresPlan: "business",
   },
   {
     translationKey: "sidebar.community",
@@ -103,7 +104,7 @@ const bottomItems: SidebarNavItem[] = [
     title: "API e Integrações",
     url: "/painel/api",
     icon: Code,
-    requiresPro: true,
+    requiresPlan: "pro",
   },
   { translationKey: "sidebar.support", title: "Suporte", url: "/painel/suporte", icon: LifeBuoy },
   {
@@ -120,9 +121,8 @@ import { LanguageSwitcher } from "@/components/language-switcher";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { usePainelContext } from "@/hooks/use-painel-context";
-import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/lib/supabase";
 import { useOnboarding } from "@/hooks/use-onboarding";
+import { useProPlan } from "@/hooks/use-pro-plan";
 import { Download } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -159,16 +159,16 @@ export function AppSidebar() {
     }
   };
 
-  const { data: companyData } = useQuery({
-    queryKey: ["company", user?.id],
-    queryFn: async () => {
-      if (!user) return null;
-      const { data } = await supabase.from("companies").select("*").eq("user_id", user.id).single();
-      return data;
-    },
-    enabled: !!user && !painelCtx?.company,
-  });
-  const company = painelCtx?.company || companyData;
+  const {
+    company: resolvedCompany,
+    activePaidPlan,
+    isProOrHigher,
+    hasBusinessAccess,
+    isExpired,
+    hasPendingRequest,
+    daysLeft,
+  } = useProPlan();
+  const company = painelCtx?.company || resolvedCompany;
   const isHrOnlyAccount = painelCtx?.role === "hr_manager";
 
   const visibleMainItems = isHrOnlyAccount
@@ -178,53 +178,14 @@ export function AppSidebar() {
     ? bottomItems.filter((i) => i.url === "/painel/suporte")
     : bottomItems;
 
-  const { data: subscription } = useQuery({
-    queryKey: ["subscription", company?.user_id || user?.id],
-    queryFn: async () => {
-      const targetUid = company?.user_id || user?.id;
-      if (!targetUid) return null;
-      const { data } = await supabase
-        .from("subscriptions")
-        .select("*")
-        .eq("user_id", targetUid)
-        .maybeSingle();
-      return data;
-    },
-    enabled: !!(company?.user_id || user?.id),
-  });
-
-  const { data: settings } = useQuery({
-    queryKey: ["system-settings"],
-    queryFn: async () => {
-      const { data } = await supabase.from("system_settings").select("*").limit(1).single();
-      return data;
-    },
-  });
-
-  const now = new Date();
-  const trialDays = settings?.trial_days || 30;
-  const trialExpiration = company ? new Date(company.created_at) : new Date();
-  if (company) {
-    trialExpiration.setDate(trialExpiration.getDate() + trialDays);
-  }
-
-  const validUntil = subscription?.valid_until ? new Date(subscription.valid_until) : null;
-  const isProActive =
-    (subscription?.status === "ativo" || subscription?.status === "active") &&
-    validUntil &&
-    now <= validUntil;
-  const isPending = subscription?.status === "pendente";
-
-  const isExpired = isProActive ? false : now > trialExpiration;
-  const expirationDate = isProActive ? validUntil : trialExpiration;
-  const daysLeft = expirationDate
-    ? Math.ceil((expirationDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-    : 0;
-
   const isActive = (path: string) =>
     path === "/painel" ? currentPath === path : currentPath.startsWith(path);
 
-  const isPro = isProActive;
+  const isLockedItem = (item: SidebarNavItem) => {
+    if (item.requiresPlan === "business") return !hasBusinessAccess;
+    if (item.requiresPlan === "pro") return !isProOrHigher;
+    return false;
+  };
 
   return (
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
@@ -272,7 +233,7 @@ export function AppSidebar() {
                           {t("sidebar.soon")}
                         </span>
                       )}
-                      {item.requiresPro && !isProActive && (
+                      {isLockedItem(item) && (
                         <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                       )}
                     </Link>
@@ -306,7 +267,7 @@ export function AppSidebar() {
                         <item.icon className="h-4 w-4" />
                         <span>{t(item.translationKey, item.title)}</span>
                       </div>
-                      {item.requiresPro && !isProActive && (
+                      {isLockedItem(item) && (
                         <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                       )}
                     </Link>
@@ -346,9 +307,13 @@ export function AppSidebar() {
             <span className="truncate text-xs text-muted-foreground">
               {isHrOnlyAccount ? (
                 <span className="font-semibold text-primary">Perfil RH Exclusivo</span>
-              ) : isProActive ? (
+              ) : activePaidPlan === "business" ? (
+                <span className="font-semibold text-amber-700">
+                  {t("sidebar.business_plan", { days: daysLeft })}
+                </span>
+              ) : activePaidPlan === "pro" ? (
                 t("sidebar.pro_plan", { days: daysLeft })
-              ) : isPending ? (
+              ) : hasPendingRequest ? (
                 t("sidebar.pending")
               ) : isExpired ? (
                 <span className="text-red-500 font-medium">{t("sidebar.expired")}</span>

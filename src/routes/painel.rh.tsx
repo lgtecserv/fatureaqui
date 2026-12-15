@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -8,13 +8,17 @@ import {
   Cake,
   CalendarDays,
   CheckCircle2,
+  ChevronRight,
+  Crown,
   Download,
   FileSpreadsheet,
   FileWarning,
   Loader2,
+  Lock,
   Plus,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   UserCheck,
@@ -40,6 +44,8 @@ import { MT } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
 import { usePainelContext } from "@/hooks/use-painel-context";
+import { useProPlan } from "@/hooks/use-pro-plan";
+import { formatMzn } from "@/lib/plans";
 import {
   computeAgeFromIso,
   computeEmployeeAlertSummary,
@@ -88,6 +94,7 @@ function RecursosHumanosPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const { data: painelCtx, isLoading: loadingCtx, refetch: refetchCtx } = usePainelContext();
+  const { hasBusinessAccess, businessPrice, isLoading: loadingPlan } = useProPlan();
 
   const company = painelCtx?.company || null;
   const hrProfile = painelCtx?.hr_profile || null;
@@ -108,8 +115,10 @@ function RecursosHumanosPage() {
   // Determine strict access clearances on UI cleanly (backed by Postgres RLS!)
   const isBlockedByStrictIsolation =
     isOwner && !isHrAccount && Boolean(hrProfile?.is_active && hrProfile?.strict_hr_only);
-  const needsPinUnlock = Boolean(hrProfile?.pin_hash && !pinUnlocked);
-  const canViewHrData = Boolean(company?.id && !isBlockedByStrictIsolation && !needsPinUnlock);
+  const needsPinUnlock = Boolean((hrProfile?.has_pin || hrProfile?.pin_hash) && !pinUnlocked);
+  const canViewHrData = Boolean(
+    company?.id && hasBusinessAccess && !isBlockedByStrictIsolation && !needsPinUnlock,
+  );
   const canViewSalaries = Boolean(
     canViewHrData &&
       (isHrAccount ||
@@ -210,6 +219,21 @@ function RecursosHumanosPage() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "hr_sheet_connections", filter: `company_id=eq.${company.id}` },
+        () => queryClient.invalidateQueries({ queryKey: ["hr-bundle", company.id] }),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "hr_employee_payments", filter: `company_id=eq.${company.id}` },
+        () => queryClient.invalidateQueries({ queryKey: ["hr-bundle", company.id] }),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "hr_employee_documents", filter: `company_id=eq.${company.id}` },
+        () => queryClient.invalidateQueries({ queryKey: ["hr-bundle", company.id] }),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "hr_sheet_sync_logs", filter: `company_id=eq.${company.id}` },
         () => queryClient.invalidateQueries({ queryKey: ["hr-bundle", company.id] }),
       )
       .subscribe();
@@ -368,17 +392,93 @@ function RecursosHumanosPage() {
   const handleDeleteEmployee = async (emp: HrEmployee) => {
     if (!window.confirm(`Remover colaborador "${emp.full_name}" (${emp.employee_code})?`)) return;
     const { error } = await supabase.from("hr_employees").delete().eq("id", emp.id);
-    if (error) toast.error(error.message);
-    else {
-      toast.success("Colaborador removido.");
-      refetchHr();
+    if (error) {
+      toast.error(error.message);
+      return;
     }
+    if (company?.id) {
+      supabase.functions
+        .invoke("hr-sheets-sync", {
+          body: { action: "push_to_sheets", company_id: company.id },
+        })
+        .catch(() => {});
+    }
+    toast.success("Colaborador removido.");
+    refetchHr();
   };
 
-  if (loadingCtx) {
+  if (loadingCtx || loadingPlan) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (!hasBusinessAccess) {
+    return (
+      <div className="min-h-screen bg-background pb-16">
+        <Topbar
+          title="Recursos Humanos"
+          subtitle="Módulo exclusivo do Plano Business"
+          hideSearch
+        />
+        <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+          <div className="rounded-3xl border border-amber-300/60 bg-card p-8 sm:p-10 shadow-soft text-center">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+              {isHrAccount ? <Lock className="h-8 w-8" /> : <Crown className="h-8 w-8" />}
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800 mb-4">
+              <Sparkles className="h-3.5 w-3.5" />
+              Exclusivo Plano Business · {formatMzn(businessPrice)}/mês
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-black text-foreground">
+              Gestão Completa de Recursos Humanos & Folha Salarial
+            </h2>
+            <p className="mx-auto mt-3 max-w-2xl text-sm text-muted-foreground leading-relaxed">
+              {isHrAccount
+                ? "O acesso ao departamento de Recursos Humanos requer que a conta principal da empresa ative ou renove o Plano Business."
+                : "O departamento de RH (cadastro completo de colaboradores, folha salarial com IRPS/INSS, férias e faltas, importação Excel, sincronização bidirecional com Google Sheets e perfil exclusivo de RH com PIN) faz parte exclusivamente do Plano Business."}
+            </p>
+
+            <div className="mt-8 grid gap-4 text-left sm:grid-cols-3">
+              <div className="rounded-2xl border border-border bg-muted/30 p-4">
+                <Users className="h-5 w-5 text-primary mb-2" />
+                <h3 className="text-sm font-bold text-foreground">Painel Visual & Sigilo RH</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Perfil dedicado para RH com acesso restrito, PIN de segurança e alertas de contratos/BI.
+                </p>
+              </div>
+              <div className="rounded-2xl border border-border bg-muted/30 p-4">
+                <FileSpreadsheet className="h-5 w-5 text-primary mb-2" />
+                <h3 className="text-sm font-bold text-foreground">Excel & Google Sheets 2 Vias</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Importe folhas Excel existentes ou sincronize em tempo real com Google Sheets.
+                </p>
+              </div>
+              <div className="rounded-2xl border border-border bg-muted/30 p-4">
+                <Wallet className="h-5 w-5 text-primary mb-2" />
+                <h3 className="text-sm font-bold text-foreground">Folha Salarial & Férias</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Processamento salarial com cálculo automático, faltas e integração com agenda de pagamentos.
+                </p>
+              </div>
+            </div>
+
+            {!isHrAccount && (
+              <div className="mt-8 flex justify-center">
+                <Link
+                  to="/painel/assinatura"
+                  className="inline-flex h-12 items-center gap-2 rounded-full bg-primary px-8 text-sm font-bold text-primary-foreground shadow-soft hover:opacity-95 transition"
+                >
+                  <Crown className="h-4 w-4" />
+                  Ativar Plano Business Agora
+                  <ChevronRight className="h-4 w-4" />
+                </Link>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -387,42 +487,21 @@ function RecursosHumanosPage() {
     <>
       <Topbar
         title="Recursos Humanos"
-        subtitle="Gestão de pessoas, importação Excel, sincronização Google Sheets e folha salarial"
+        subtitle="Gestão de pessoas, Excel, Google Sheets e folha salarial"
+        hideSearch
         actions={
           canViewHrData ? (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setIsImportOpen(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-bold text-foreground hover:border-primary/40 transition"
-              >
-                <Upload className="h-3.5 w-3.5 text-primary" />
-                <span className="hidden sm:inline">Importar Excel</span>
-              </button>
-              <button
-                type="button"
-                disabled={exportingExcel}
-                onClick={handleExportExcel}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-bold text-foreground hover:border-primary/40 transition"
-              >
-                {exportingExcel ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Download className="h-3.5 w-3.5 text-primary" />
-                )}
-                <span className="hidden sm:inline">Exportar Excel</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedEmployee(null);
-                  setDrawerOpen(true);
-                }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground shadow-soft hover:opacity-95"
-              >
-                <Plus className="h-4 w-4" /> Novo Colaborador
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedEmployee(null);
+                setDrawerOpen(true);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-3.5 sm:px-4 text-xs font-bold text-primary-foreground shadow-soft hover:opacity-95 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              <span>Novo Colaborador</span>
+            </button>
           ) : undefined
         }
       />
@@ -446,37 +525,62 @@ function RecursosHumanosPage() {
 
         {canViewHrData && company && (
           <>
-            {/* Navigation Tabs */}
-            <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-border bg-card p-2 shadow-soft">
-              {(
-                [
-                  { id: "overview", label: "Painel Visual & Alertas", icon: BarChart3 },
-                  { id: "employees", label: `Colaboradores (${employees.length})`, icon: Users },
-                  ...(canViewSalaries
-                    ? [{ id: "payroll" as const, label: "Folha Salarial", icon: Wallet }]
-                    : []),
-                  { id: "leaves", label: "Férias & Faltas", icon: CalendarDays },
-                  { id: "documents", label: "Docs & Conformidade", icon: ShieldCheck },
-                  { id: "sheets", label: "Excel & Google Sheets", icon: ArrowDownUp },
-                  ...(isOwner
-                    ? [{ id: "profile_access" as const, label: "Perfil de RH (Acesso)", icon: UserCheck }]
-                    : []),
-                ] as Array<{ id: HrTab; label: string; icon: typeof Users }>
-              ).map((t) => (
+            {/* Navigation Tabs + Excel Quick Actions */}
+            <div className="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-2.5 shadow-soft lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: "overview", label: "Painel Visual & Alertas", icon: BarChart3 },
+                    { id: "employees", label: `Colaboradores (${employees.length})`, icon: Users },
+                    ...(canViewSalaries
+                      ? [{ id: "payroll" as const, label: "Folha Salarial", icon: Wallet }]
+                      : []),
+                    { id: "leaves", label: "Férias & Faltas", icon: CalendarDays },
+                    { id: "documents", label: "Docs & Conformidade", icon: ShieldCheck },
+                    { id: "sheets", label: "Excel & Google Sheets", icon: ArrowDownUp },
+                    ...(isOwner
+                      ? [{ id: "profile_access" as const, label: "Perfil de RH (Acesso)", icon: UserCheck }]
+                      : []),
+                  ] as Array<{ id: HrTab; label: string; icon: typeof Users }>
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setActiveTab(t.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-bold transition ${
+                      activeTab === t.id
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                    }`}
+                  >
+                    <t.icon className="h-3.5 w-3.5" />
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2 lg:border-t-0 lg:pt-0 lg:pl-2">
                 <button
-                  key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                    activeTab === t.id
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  }`}
+                  onClick={() => setIsImportOpen(true)}
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-bold text-foreground hover:border-primary/40 transition whitespace-nowrap"
                 >
-                  <t.icon className="h-3.5 w-3.5" />
-                  {t.label}
+                  <Upload className="h-3.5 w-3.5 text-primary" /> Importar Excel
                 </button>
-              ))}
+                <button
+                  type="button"
+                  disabled={exportingExcel}
+                  onClick={handleExportExcel}
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-bold text-foreground hover:border-primary/40 transition whitespace-nowrap"
+                >
+                  {exportingExcel ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 text-primary" />
+                  )}
+                  Exportar Excel
+                </button>
+              </div>
             </div>
 
             {loadingHr ? (

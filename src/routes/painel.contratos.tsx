@@ -3,6 +3,7 @@ import { useState, useMemo, useRef, useEffect } from "react";
 import { Topbar } from "@/components/topbar";
 import { useAuth } from "@/hooks/use-auth";
 import { useProPlan } from "@/hooks/use-pro-plan";
+import { formatMzn } from "@/lib/plans";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
@@ -19,6 +20,7 @@ import {
   Send,
   Loader2,
   Lock,
+  Crown,
   CheckCircle2,
   FolderOpen,
   Scale,
@@ -186,7 +188,7 @@ O presente contrato é regido pelas leis da República de Moçambique. Para reso
 
 function ContratosPage() {
   const { user } = useAuth();
-  const { isPro, isLoading: isLoadingPlan, company } = useProPlan();
+  const { hasBusinessAccess, businessPrice, isLoading: isLoadingPlan, company } = useProPlan();
   const queryClient = useQueryClient();
 
   // Active contract editor state
@@ -292,7 +294,7 @@ function ContratosPage() {
       if (error) throw error;
       return (data || []) as ClientOption[];
     },
-    enabled: !!company?.id && isPro,
+    enabled: !!company?.id && hasBusinessAccess,
   });
 
   // Fetch saved contracts
@@ -308,7 +310,7 @@ function ContratosPage() {
       if (error) throw error;
       return (data || []) as Contract[];
     },
-    enabled: !!company?.id && isPro,
+    enabled: !!company?.id && hasBusinessAccess,
   });
 
   const pageCount = useMemo(() => {
@@ -704,30 +706,28 @@ function ContratosPage() {
     );
   }
 
-  if (!isPro) {
+  if (!hasBusinessAccess) {
     return (
       <div className="min-h-screen bg-background pb-16">
         <Topbar
           title="Contratos & Acordos (IA)"
-          subtitle="Recurso exclusivo do Plano Pro"
+          subtitle="Recurso exclusivo do Plano Business"
         />
         <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
-          <div className="rounded-3xl border border-primary/20 bg-card p-8 sm:p-10 shadow-soft text-center">
-            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-              <Lock className="h-8 w-8" />
+          <div className="rounded-3xl border border-amber-300/60 bg-card p-8 sm:p-10 shadow-soft text-center">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+              <Crown className="h-8 w-8" />
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber/15 px-3 py-1 text-xs font-bold text-amber-700 mb-4">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800 mb-4">
               <Sparkles className="h-3.5 w-3.5" />
-              Exclusivo Plano Pro
+              Exclusivo Plano Business · {formatMzn(businessPrice)}/mês
             </span>
             <h2 className="text-2xl sm:text-3xl font-black text-foreground">
               Elabore Contratos Jurídicos Completos com IA
             </h2>
             <p className="mx-auto mt-3 max-w-2xl text-sm text-muted-foreground leading-relaxed">
-              Crie contratos de trabalho (Lei n.º 13/2023), prestação de serviços, fornecimento,
-              arrendamento e NDA adaptados à legislação da República de Moçambique — prontos com o
-              logotipo da sua empresa, Times New Roman, texto justificado e exportação em{" "}
-              <strong>PDF 4K</strong> e <strong>Word (.docx)</strong>.
+              A criação de contratos jurídicos com IA (Lei do Trabalho n.º 13/2023, prestação de serviços, fornecimento,
+              arrendamento e NDA adaptados a Moçambique, com logotipo e exportação <strong>PDF 4K</strong> / <strong>Word</strong>) está incluída exclusivamente no <strong>Plano Business</strong>.
             </p>
 
             <div className="mt-8 grid gap-4 text-left sm:grid-cols-3">
@@ -759,8 +759,8 @@ function ContratosPage() {
                 to="/painel/assinatura"
                 className="inline-flex h-12 items-center gap-2 rounded-full bg-primary px-8 text-sm font-bold text-primary-foreground shadow-soft hover:opacity-95 transition"
               >
-                <Sparkles className="h-4 w-4" />
-                Activar Plano Pro Agora
+                <Crown className="h-4 w-4" />
+                Ativar Plano Business Agora
                 <ChevronRight className="h-4 w-4" />
               </Link>
             </div>

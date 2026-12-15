@@ -5,6 +5,7 @@ import type { Company, HrProfile } from "@/types";
 
 export interface PainelContextData {
   role: "owner" | "hr_manager";
+  is_paused?: boolean;
   company: Company | null;
   hr_profile: HrProfile | null;
 }
@@ -38,8 +39,15 @@ export function usePainelContext() {
           .maybeSingle();
         return {
           role: "owner",
+          is_paused: false,
           company: ownedComp as Company,
-          hr_profile: (hrProf as HrProfile | null) ?? null,
+          hr_profile: hrProf
+            ? ({
+                ...(hrProf as HrProfile),
+                has_pin: Boolean((hrProf as HrProfile).pin_hash || (hrProf as HrProfile).has_pin),
+                pin_hash: undefined,
+              } as HrProfile)
+            : null,
         };
       }
 
