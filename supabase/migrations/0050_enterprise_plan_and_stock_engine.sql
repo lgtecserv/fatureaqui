@@ -54,7 +54,13 @@ CREATE POLICY "Users can update their own subscription" ON public.subscriptions
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
--- Ensure authenticated users can upload payment receipts into their own folder in 'receipts' bucket
+-- Ensure authenticated users can upload, view and update payment receipts in 'receipts' bucket
+DROP POLICY IF EXISTS "Users can view subscription receipts" ON storage.objects;
+CREATE POLICY "Users can view subscription receipts" ON storage.objects
+  FOR SELECT
+  TO authenticated
+  USING (bucket_id = 'receipts');
+
 DROP POLICY IF EXISTS "Users can upload own subscription receipts" ON storage.objects;
 CREATE POLICY "Users can upload own subscription receipts" ON storage.objects
   FOR INSERT

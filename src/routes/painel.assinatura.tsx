@@ -108,14 +108,16 @@ function AssinaturaPage() {
         );
       }
 
-      const fileExt = file.name.split(".").pop();
+      const fileExt = file.name.split(".").pop() || "pdf";
       const fileName = `${user.id}/${Date.now()}_${targetPlan}.${fileExt}`;
 
       const { error: uploadError } = await supabase.storage
         .from("receipts")
-        .upload(fileName, file, { upsert: true });
+        .upload(fileName, file);
 
-      if (uploadError) throw uploadError;
+      if (uploadError) {
+        throw new Error(`Erro no upload do comprovativo: ${uploadError.message}`);
+      }
 
       const {
         data: { publicUrl },
