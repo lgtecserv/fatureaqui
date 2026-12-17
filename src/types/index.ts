@@ -318,6 +318,98 @@ export interface ContractChatMessage {
   timestamp: string;
 }
 
+export interface ContractParty {
+  id: string;
+  role: string;
+  name: string;
+  nuit: string;
+  email: string;
+  phone: string;
+  address: string;
+  representativeName: string;
+  representativeRole: string;
+  clientId?: string | null;
+}
+
+export interface ContractStructuredData {
+  // 1. Partes adicionais e representantes
+  firstPartyRepresentative?: string;
+  firstPartyRepresentativeRole?: string;
+  additionalParties?: ContractParty[];
+  // 2. Dados gerais
+  city?: string;
+  documentDate?: string;
+  // 3. Objecto
+  objectSummary?: string;
+  deliverables?: string[];
+  // 4. Valores e pagamentos
+  totalValue?: string;
+  currency?: string;
+  paymentFrequency?: string;
+  paymentTerms?: string;
+  taxNotes?: string;
+  // 5. Prazos e vigência
+  startDate?: string;
+  endDate?: string;
+  durationText?: string;
+  renewalTerms?: string;
+  noticePeriodDays?: string;
+  // 6. Obrigações
+  firstPartyObligations?: string;
+  secondPartyObligations?: string;
+  // 7. Cláusulas adicionais
+  confidentialityNotes?: string;
+  penaltyNotes?: string;
+  jurisdictionCity?: string;
+  extraClausesNotes?: string;
+  // 8. Assinaturas
+  includeSignatureStamp?: boolean;
+  witnesses?: string[];
+}
+
+export interface ContractStylingConfig {
+  fontFamily: string;
+  fontSizePt: number;
+  lineHeight: number;
+  marginCm: number;
+  accentColor: string;
+  textColor: string;
+  bgColor: string;
+  showHeader: boolean;
+  showFooter: boolean;
+  showPageNumbers: boolean;
+  customHeaderText?: string;
+  customFooterText?: string;
+}
+
+export interface ContractVersion {
+  id: string;
+  contract_id: string;
+  company_id: string;
+  version_number: number;
+  label: string | null;
+  title: string;
+  content_markdown: string;
+  content_html: string | null;
+  structured_data: ContractStructuredData | null;
+  styling_config: ContractStylingConfig | null;
+  word_count: number;
+  created_at: string;
+}
+
+export interface ContractCustomTemplate {
+  id: string;
+  company_id: string;
+  name: string;
+  contract_type: ContractType;
+  description: string | null;
+  content_markdown: string;
+  content_html: string | null;
+  styling_config: ContractStylingConfig | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Contract {
   id: string;
   company_id: string;
@@ -330,6 +422,9 @@ export interface Contract {
   counterparty_phone: string | null;
   counterparty_address: string | null;
   content_markdown: string;
+  content_html?: string | null;
+  structured_data?: ContractStructuredData | null;
+  styling_config?: ContractStylingConfig | null;
   ai_messages: ContractChatMessage[];
   created_at: string;
   updated_at: string;

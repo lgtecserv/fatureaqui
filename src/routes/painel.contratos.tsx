@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { Topbar } from "@/components/topbar";
 import { useAuth } from "@/hooks/use-auth";
 import { useProPlan } from "@/hooks/use-pro-plan";
@@ -17,43 +17,65 @@ import {
   Save,
   Plus,
   Trash2,
-  Send,
   Loader2,
-  Lock,
   Crown,
   CheckCircle2,
   FolderOpen,
   Scale,
-  Edit3,
   Bot,
   ChevronRight,
   ZoomIn,
   ZoomOut,
   FileCheck2,
   X,
+  History,
+  Maximize2,
+  Minimize2,
+  Search,
+  Undo2,
+  Redo2,
+  Eye,
+  CloudOff,
+  CloudCheck,
 } from "lucide-react";
 import type {
   Contract,
   ContractChatMessage,
+  ContractCustomTemplate,
   ContractStatus,
+  ContractStructuredData,
+  ContractStylingConfig,
   ContractType,
+  ContractVersion,
 } from "@/types";
-
-interface ClientOption {
-  id: string;
-  name: string;
-  nuit: string | null;
-  email: string | null;
-  phone: string | null;
-  address: string | null;
-}
 import { ContractDocumentPreview } from "@/components/contract-document-preview";
+import {
+  ContractA4Editor,
+  type ContractA4EditorHandle,
+} from "@/components/contracts/contract-a4-editor";
+import { ContractLeftNavigator } from "@/components/contracts/contract-left-navigator";
+import {
+  ContractRightInspector,
+  type ClientOption,
+  type PendingAiReplacement,
+} from "@/components/contracts/contract-right-inspector";
+import { ContractVersionsModal } from "@/components/contracts/contract-versions-modal";
+import {
+  DEFAULT_CONTRACT_STRUCTURED_DATA,
+  DEFAULT_CONTRACT_STYLING,
+  DEFAULT_CONTRACT_ZOOM,
+  MAX_CONTRACT_ZOOM,
+  MIN_CONTRACT_ZOOM,
+  buildStructuredContractMarkdown,
+  contractHtmlToMarkdown,
+  countWordsAndChars,
+  extractClausesFromHtml,
+  markdownToContractHtml,
+} from "@/lib/contract-rich-content";
 import { printPagesElements } from "@/lib/pdf-export";
 import {
   exportContractToDocx,
   exportContractToVectorPdf,
-  parseContractMarkdown,
-  paginateContractBlocks,
 } from "@/lib/contract-export";
 import { sendDocumentByEmail } from "@/lib/document-email";
 import { EmailPromptModal } from "@/components/email-prompt-modal";
@@ -106,43 +128,12 @@ const CONTRACT_TYPE_OPTIONS: Array<{ value: ContractType; label: string; descrip
   },
 ];
 
-const QUICK_AI_PROMPTS: Array<{
-  title: string;
-  contractType: ContractType;
-  prompt: string;
-}> = [
-  {
-    title: "Trabalho a Prazo Certo",
-    contractType: "trabalho_prazo_certo",
-    prompt:
-      "Quero elaborar um Contrato de Trabalho a Prazo Certo ao abrigo da Lei n.º 13/2023 de Moçambique. Faça-me as perguntas essenciais (identificação do trabalhador, cargo, justificação do prazo certo, duração, salário em MT, subsídios, horário e condições) para redigir um contrato completo e bem detalhado por extenso.",
-  },
-  {
-    title: "Prestação de Serviços",
-    contractType: "prestacao_servicos",
-    prompt:
-      "Preciso de um Contrato de Prestação de Serviços em Moçambique. Entreviste-me recolhendo todos os dados necessários (prestador, escopo e entregáveis, SLA, prazos, honorários em MT, impostos/retenção, garantias e confidencialidade) antes de redigir as cláusulas extensas.",
-  },
-  {
-    title: "Arrendamento",
-    contractType: "arrendamento",
-    prompt:
-      "Preciso celebrar um Contrato de Arrendamento em Moçambique. Faça-me primeiro todas as perguntas necessárias sobre as partes, identificação do imóvel, finalidade, renda em MT, caução, duração, conservação e despesas.",
-  },
-  {
-    title: "Fornecimento / NDA",
-    contractType: "fornecimento",
-    prompt:
-      "Quero elaborar um contrato comercial de Fornecimento ou Confidencialidade (NDA) sujeito às leis de Moçambique. Pergunte-me os detalhes específicos antes de montar o texto integral.",
-  },
-];
-
 function buildStarterContractMarkdown(
   companyName: string,
   companyNuit?: string | null,
   companyAddress?: string | null,
   counterpartyName?: string,
-  counterpartyNuit?: string
+  counterpartyNuit?: string,
 ): string {
   const emp = companyName || "[Nome da Empresa]";
   const nuit1 = companyNuit || "[NUIT da Empresa]";
@@ -186,12 +177,15 @@ As partes ajustam entre si as cláusulas e condições seguintes, que reciprocam
 O presente contrato é regido pelas leis da República de Moçambique. Para resolução de quaisquer litígios emergentes da interpretação ou execução deste instrumento, as partes privilegiam a via negocial amigável e, na falta de acordo, elegem o Tribunal Judicial da Cidade de Maputo como foro competente.`;
 }
 
+type AutoSaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
+
 function ContratosPage() {
   const { user } = useAuth();
   const { hasBusinessAccess, businessPrice, isLoading: isLoadingPlan, company } = useProPlan();
   const queryClient = useQueryClient();
+  const editorRef = useRef<ContractA4EditorHandle>(null);
 
-  // Active contract editor state
+  // Active contract core state
   const [activeContractId, setActiveContractId] = useState<string | null>(null);
   const [title, setTitle] = useState("Contrato de Prestação de Serviços");
   const [contractType, setContractType] = useState<ContractType>("prestacao_servicos");
@@ -202,56 +196,85 @@ function ContratosPage() {
   const [counterpartyEmail, setCounterpartyEmail] = useState("");
   const [counterpartyPhone, setCounterpartyPhone] = useState("");
   const [counterpartyAddress, setCounterpartyAddress] = useState("");
-  const [city, setCity] = useState("Maputo");
-  const [includeSignatureStamp, setIncludeSignatureStamp] = useState(true);
-  const [markdown, setMarkdown] = useState<string>(() =>
-    buildStarterContractMarkdown("Empresa", "", "")
+  const [structuredData, setStructuredData] = useState<ContractStructuredData>(() => ({
+    ...DEFAULT_CONTRACT_STRUCTURED_DATA,
+  }));
+  const [styling, setStyling] = useState<ContractStylingConfig>(() => ({
+    ...DEFAULT_CONTRACT_STYLING,
+  }));
+
+  const initialStarterMd = useMemo(
+    () => buildStarterContractMarkdown("Empresa", "", ""),
+    [],
+  );
+  const [markdown, setMarkdown] = useState<string>(initialStarterMd);
+  const [contentHtml, setContentHtml] = useState<string>(() =>
+    markdownToContractHtml(initialStarterMd, "Contrato de Prestação de Serviços"),
   );
   const [hasEditedTemplate, setHasEditedTemplate] = useState(false);
 
-  // UI state
-  const [activeTab, setActiveTab] = useState<"ai" | "editor">("ai");
+  // Studio UI state (Zoom default strictly 61% as requested!)
+  const [zoom, setZoom] = useState<number>(DEFAULT_CONTRACT_ZOOM);
+  const [rightTab, setRightTab] = useState<"data" | "ai">("data");
+  const [mobilePanel, setMobilePanel] = useState<"left" | "center" | "right">("center");
+  const [isFocusMode, setIsFocusMode] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [previewScale, setPreviewScale] = useState(0.72);
+  const [isVersionsOpen, setIsVersionsOpen] = useState(false);
+  const [isExportPreviewOpen, setIsExportPreviewOpen] = useState(false);
+  const [pageCount, setPageCount] = useState(1);
+  const [activePage, setActivePage] = useState(1);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [selectedEditorText, setSelectedEditorText] = useState("");
+  const [autoSaveStatus, setAutoSaveStatus] = useState<AutoSaveStatus>("idle");
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+
+  // AI state
   const [aiMessages, setAiMessages] = useState<ContractChatMessage[]>([
     {
       id: "welcome-1",
       role: "assistant",
       content:
-        "Olá! Sou o seu Advogado Empresarial especializado na legislação de Moçambique (Lei do Trabalho n.º 13/2023, Código Comercial, Código Civil e normas da AT). Diga-me que contrato precisa de celebrar — eu vou fazer-lhe todas as perguntas essenciais sobre partes, valores, prazos e condições específicas para depois redigir um contrato extenso, rigoroso e completo ponto por ponto.",
+        "Olá! Sou o seu Advogado Empresarial especializado na legislação de Moçambique (Lei do Trabalho n.º 13/2023, Código Comercial, Código Civil e normas da AT). Pode usar as ações rápidas acima, selecionar uma cláusula no documento A4 para melhorar, ou descrever livremente o que pretende.",
       timestamp: new Date().toISOString(),
     },
   ]);
   const [aiPromptInput, setAiPromptInput] = useState("");
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [isInterviewPending, setIsInterviewPending] = useState(false);
+  const [pendingAiReplacement, setPendingAiReplacement] =
+    useState<PendingAiReplacement | null>(null);
+
+  // Export & Email state
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [isEmailPromptOpen, setIsEmailPromptOpen] = useState(false);
 
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  // Sync company accent color & starter template before first edit
+  useEffect(() => {
+    if (company?.primary_color && !activeContractId && !hasEditedTemplate) {
+      setStyling((prev) => ({ ...prev, accentColor: company.primary_color || prev.accentColor }));
+    }
+  }, [company?.primary_color, activeContractId, hasEditedTemplate]);
 
-  // Sync company info into initial starter template before user customizes it
   useEffect(() => {
     if (company && !activeContractId && !hasEditedTemplate) {
-      setMarkdown(
-        buildStarterContractMarkdown(
-          company.name,
-          company.nuit,
-          company.address,
-          counterpartyName,
-          counterpartyNuit
-        )
+      const nextMd = buildStarterContractMarkdown(
+        company.name,
+        company.nuit,
+        company.address,
+        counterpartyName,
+        counterpartyNuit,
       );
+      const nextHtml = markdownToContractHtml(nextMd, title);
+      setMarkdown(nextMd);
+      setContentHtml(nextHtml);
+      editorRef.current?.setHtmlContent(nextHtml);
     }
-  }, [company, activeContractId, hasEditedTemplate, counterpartyName, counterpartyNuit]);
+  }, [company, activeContractId, hasEditedTemplate, counterpartyName, counterpartyNuit, title]);
 
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [aiMessages, isAiGenerating]);
-
-  // Pre-fill employment contract details when opened from RH Collaborator drawer
+  // Preserve HR Collaborator Drawer pre-fill via sessionStorage
   useEffect(() => {
     try {
       const raw = window.sessionStorage.getItem("fatureaqui_contract_prefill");
@@ -275,13 +298,13 @@ function ContratosPage() {
       if (data.counterpartyEmail) setCounterpartyEmail(data.counterpartyEmail);
       if (data.counterpartyAddress) setCounterpartyAddress(data.counterpartyAddress);
       if (data.prompt) setAiPromptInput(data.prompt);
-      setActiveTab("ai");
+      setRightTab("ai");
     } catch {
       // Ignore malformed sessionStorage payload
     }
   }, []);
 
-  // Fetch company clients for quick counterparty autofill
+  // Queries: Clients, Saved Contracts, Versions, Company Custom Templates
   const { data: clients = [] } = useQuery({
     queryKey: ["contracts_clients", company?.id],
     queryFn: async () => {
@@ -297,7 +320,6 @@ function ContratosPage() {
     enabled: !!company?.id && hasBusinessAccess,
   });
 
-  // Fetch saved contracts
   const { data: savedContracts = [], isLoading: isLoadingContracts } = useQuery({
     queryKey: ["contracts", company?.id],
     queryFn: async () => {
@@ -313,10 +335,44 @@ function ContratosPage() {
     enabled: !!company?.id && hasBusinessAccess,
   });
 
-  const pageCount = useMemo(() => {
-    const blocks = parseContractMarkdown(markdown, title);
-    return paginateContractBlocks(blocks).length;
-  }, [markdown, title]);
+  const { data: versions = [], isLoading: isLoadingVersions } = useQuery({
+    queryKey: ["contract_versions", activeContractId],
+    queryFn: async () => {
+      if (!activeContractId) return [];
+      const { data, error } = await supabase
+        .from("contract_versions")
+        .select("*")
+        .eq("contract_id", activeContractId)
+        .order("created_at", { ascending: false });
+      if (error) return []; // Graceful fallback if migration 0049 not yet applied
+      return (data || []) as ContractVersion[];
+    },
+    enabled: !!activeContractId && isVersionsOpen,
+  });
+
+  const { data: customTemplates = [] } = useQuery({
+    queryKey: ["contract_templates", company?.id],
+    queryFn: async () => {
+      if (!company?.id) return [];
+      const { data, error } = await supabase
+        .from("contract_templates")
+        .select("*")
+        .eq("company_id", company.id)
+        .order("updated_at", { ascending: false });
+      if (error) return []; // Graceful fallback if migration 0049 not yet applied
+      return (data || []) as ContractCustomTemplate[];
+    },
+    enabled: !!company?.id && hasBusinessAccess,
+  });
+
+  const clauses = useMemo(() => extractClausesFromHtml(contentHtml), [contentHtml]);
+
+  const handleHtmlChange = useCallback((nextHtml: string) => {
+    setContentHtml(nextHtml);
+    setMarkdown(contractHtmlToMarkdown(nextHtml));
+    setHasEditedTemplate(true);
+    setAutoSaveStatus("dirty");
+  }, []);
 
   const handleSelectClient = (clientId: string) => {
     setSelectedClientId(clientId);
@@ -328,12 +384,15 @@ function ContratosPage() {
       setCounterpartyEmail(found.email || "");
       setCounterpartyPhone(found.phone || "");
       setCounterpartyAddress(found.address || "");
+      setAutoSaveStatus("dirty");
+      toast.success(`Dados de "${found.name}" preenchidos automaticamente.`);
     }
   };
 
   const resetForNewContract = () => {
     setActiveContractId(null);
-    setTitle("Contrato de Prestação de Serviços");
+    const defaultTitle = "Contrato de Prestação de Serviços";
+    setTitle(defaultTitle);
     setContractType("prestacao_servicos");
     setStatus("rascunho");
     setSelectedClientId("");
@@ -342,23 +401,24 @@ function ContratosPage() {
     setCounterpartyEmail("");
     setCounterpartyPhone("");
     setCounterpartyAddress("");
+    setStructuredData({ ...DEFAULT_CONTRACT_STRUCTURED_DATA });
+    setStyling({
+      ...DEFAULT_CONTRACT_STYLING,
+      accentColor: company?.primary_color || DEFAULT_CONTRACT_STYLING.accentColor,
+    });
     setHasEditedTemplate(false);
-    setMarkdown(
-      buildStarterContractMarkdown(
-        company?.name || "Empresa",
-        company?.nuit,
-        company?.address
-      )
+    setPendingAiReplacement(null);
+    const starterMd = buildStarterContractMarkdown(
+      company?.name || "Empresa",
+      company?.nuit,
+      company?.address,
     );
-    setAiMessages([
-      {
-        id: `msg-${Date.now()}`,
-        role: "assistant",
-        content:
-          "Novo contrato iniciado! Descreva o que necessita (ex.: tipo de contrato, prazos, valores em MT, obrigações especiais) ou escolha um dos modelos rápidos acima.",
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+    const starterHtml = markdownToContractHtml(starterMd, defaultTitle);
+    setMarkdown(starterMd);
+    setContentHtml(starterHtml);
+    editorRef.current?.setHtmlContent(starterHtml);
+    setAutoSaveStatus("idle");
+    setLastSavedAt(null);
     setIsHistoryOpen(false);
   };
 
@@ -373,8 +433,33 @@ function ContratosPage() {
     setCounterpartyEmail(c.counterparty_email || "");
     setCounterpartyPhone(c.counterparty_phone || "");
     setCounterpartyAddress(c.counterparty_address || "");
-    setMarkdown(c.content_markdown || "");
+    setStructuredData({
+      ...DEFAULT_CONTRACT_STRUCTURED_DATA,
+      ...(c.structured_data || {}),
+    });
+    setStyling({
+      ...DEFAULT_CONTRACT_STYLING,
+      accentColor: company?.primary_color || DEFAULT_CONTRACT_STYLING.accentColor,
+      ...(c.styling_config || {}),
+    });
+
+    // Full backward compatibility with legacy contracts (content_html may be null)
+    const loadedMd = c.content_markdown || "";
+    const loadedHtml =
+      c.content_html && c.content_html.trim()
+        ? c.content_html
+        : markdownToContractHtml(loadedMd, c.title);
+
+    setMarkdown(loadedMd || contractHtmlToMarkdown(loadedHtml));
+    setContentHtml(loadedHtml);
+    editorRef.current?.setHtmlContent(loadedHtml);
     setHasEditedTemplate(true);
+    setPendingAiReplacement(null);
+    setAutoSaveStatus("saved");
+    setLastSavedAt(
+      new Date(c.updated_at).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" }),
+    );
+
     if (Array.isArray(c.ai_messages) && c.ai_messages.length > 0) {
       setAiMessages(c.ai_messages);
     } else {
@@ -382,7 +467,7 @@ function ContratosPage() {
         {
           id: `loaded-${c.id}`,
           role: "assistant",
-          content: `Contrato "${c.title}" carregado. Pode pedir alterações ou cláusulas adicionais aqui pelo chat ou ajustar o texto manualmente no separador Editor Manual.`,
+          content: `Contrato "${c.title}" carregado. Pode editar diretamente na folha A4 ao centro ou pedir melhorias e revisões aqui no Assistente IA.`,
           timestamp: new Date().toISOString(),
         },
       ]);
@@ -390,11 +475,42 @@ function ContratosPage() {
     setIsHistoryOpen(false);
   };
 
-  const saveContractMutation = useMutation({
-    mutationFn: async (targetStatus?: ContractStatus) => {
+  const createVersionSnapshot = useCallback(
+    async (contractId: string, label?: string) => {
+      if (!company?.id) return;
+      try {
+        const { count } = await supabase
+          .from("contract_versions")
+          .select("*", { count: "exact", head: true })
+          .eq("contract_id", contractId);
+
+        const nextVer = (count || 0) + 1;
+        const { words } = countWordsAndChars(contentHtml);
+        await supabase.from("contract_versions").insert({
+          contract_id: contractId,
+          company_id: company.id,
+          version_number: nextVer,
+          label: label || `Versão ${nextVer}`,
+          title: title.trim() || "Contrato sem título",
+          content_markdown: markdown,
+          content_html: contentHtml,
+          structured_data: structuredData,
+          styling_config: styling,
+          word_count: words,
+        });
+        queryClient.invalidateQueries({ queryKey: ["contract_versions", contractId] });
+      } catch {
+        // Ignore silently if migration 0049 has not been run yet
+      }
+    },
+    [company?.id, contentHtml, markdown, queryClient, structuredData, styling, title],
+  );
+
+  const persistContract = useCallback(
+    async (opts?: { targetStatus?: ContractStatus; silent?: boolean; snapshotLabel?: string }) => {
       if (!company?.id || !user) throw new Error("Empresa não carregada.");
-      const finalStatus = targetStatus || status;
-      const payload = {
+      const finalStatus = opts?.targetStatus || status;
+      const basePayload = {
         company_id: company.id,
         title: title.trim() || "Contrato sem título",
         contract_type: contractType,
@@ -408,37 +524,107 @@ function ContratosPage() {
         status: finalStatus,
         updated_at: new Date().toISOString(),
       };
+      const extendedPayload = {
+        ...basePayload,
+        content_html: contentHtml,
+        structured_data: structuredData,
+        styling_config: styling,
+      };
 
-      if (activeContractId) {
-        const { data, error } = await supabase
-          .from("contracts")
-          .update(payload)
-          .eq("id", activeContractId)
-          .select()
-          .single();
-        if (error) throw error;
-        return data as Contract;
-      } else {
-        const { data, error } = await supabase
-          .from("contracts")
-          .insert(payload)
-          .select()
-          .single();
-        if (error) throw error;
-        return data as Contract;
+      const runWrite = async (payloadToSave: Record<string, unknown>) => {
+        if (activeContractId) {
+          return supabase
+            .from("contracts")
+            .update(payloadToSave)
+            .eq("id", activeContractId)
+            .select()
+            .single();
+        }
+        return supabase.from("contracts").insert(payloadToSave).select().single();
+      };
+
+      let { data, error } = await runWrite(extendedPayload);
+
+      // Graceful fallback if migration 0049 columns aren't in DB yet
+      if (
+        error &&
+        (error.message?.includes("content_html") ||
+          error.message?.includes("structured_data") ||
+          error.message?.includes("styling_config"))
+      ) {
+        const retry = await runWrite(basePayload);
+        data = retry.data;
+        error = retry.error;
       }
-    },
-    onSuccess: (saved) => {
+
+      if (error) throw error;
+      const saved = data as Contract;
       setActiveContractId(saved.id);
       setStatus(saved.status);
-      queryClient.invalidateQueries({ queryKey: ["contracts", company?.id] });
-      toast.success("Contrato guardado com sucesso!");
+      setAutoSaveStatus("saved");
+      setLastSavedAt(
+        new Date().toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" }),
+      );
+      queryClient.invalidateQueries({ queryKey: ["contracts", company.id] });
+
+      if (opts?.snapshotLabel) {
+        await createVersionSnapshot(saved.id, opts.snapshotLabel);
+      }
+
+      return saved;
+    },
+    [
+      activeContractId,
+      aiMessages,
+      company?.id,
+      contentHtml,
+      contractType,
+      counterpartyAddress,
+      counterpartyEmail,
+      counterpartyName,
+      counterpartyNuit,
+      counterpartyPhone,
+      createVersionSnapshot,
+      markdown,
+      queryClient,
+      status,
+      structuredData,
+      styling,
+      title,
+      user,
+    ],
+  );
+
+  const saveContractMutation = useMutation({
+    mutationFn: async (opts?: { targetStatus?: ContractStatus; snapshotLabel?: string }) =>
+      persistContract(opts),
+    onSuccess: (_saved, vars) => {
+      toast.success(
+        vars?.targetStatus === "finalizado"
+          ? "Contrato finalizado e guardado com sucesso!"
+          : "Contrato guardado com sucesso!",
+      );
     },
     onError: (err: unknown) => {
+      setAutoSaveStatus("error");
       const msg = err instanceof Error ? err.message : "Erro ao guardar contrato.";
       toast.error(msg);
     },
   });
+
+  // Safe debounced Auto-Save (2.5s after edits, only when contract already exists or user edited content)
+  useEffect(() => {
+    if (autoSaveStatus !== "dirty" || !company?.id || !user || !hasEditedTemplate) return;
+    const timer = window.setTimeout(async () => {
+      setAutoSaveStatus("saving");
+      try {
+        await persistContract({ silent: true });
+      } catch {
+        setAutoSaveStatus("error");
+      }
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [autoSaveStatus, company?.id, hasEditedTemplate, persistContract, user]);
 
   const deleteContractMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -453,15 +639,121 @@ function ContratosPage() {
       toast.success("Contrato removido.");
     },
     onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : "Erro ao remover contrato.";
-      toast.error(msg);
+      toast.error(err instanceof Error ? err.message : "Erro ao remover contrato.");
     },
   });
 
+  const snapshotMutation = useMutation({
+    mutationFn: async () => {
+      const saved = activeContractId ? { id: activeContractId } : await persistContract();
+      await createVersionSnapshot(saved.id, `Ponto de restauro (${new Date().toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })})`);
+    },
+    onSuccess: () => toast.success("Versão guardada no histórico!"),
+    onError: () => toast.error("Não foi possível gravar versão. Verifique a migração 0049."),
+  });
+
+  const handleSaveAsCustomTemplate = async () => {
+    if (!company?.id) return;
+    const tplName = window.prompt("Nome do modelo personalizado da empresa:", title);
+    if (!tplName?.trim()) return;
+    const { error } = await supabase.from("contract_templates").insert({
+      company_id: company.id,
+      name: tplName.trim(),
+      contract_type: contractType,
+      description: `Modelo personalizado (${CONTRACT_TYPE_OPTIONS.find((o) => o.value === contractType)?.label || contractType})`,
+      content_markdown: markdown,
+      content_html: contentHtml,
+      styling_config: styling,
+    });
+    if (error) {
+      toast.error("Execute a migração 0049 no Supabase para ativar modelos personalizados.");
+      return;
+    }
+    queryClient.invalidateQueries({ queryKey: ["contract_templates", company.id] });
+    toast.success(`Modelo "${tplName.trim()}" guardado para reutilização!`);
+  };
+
+  const handleDeleteCustomTemplate = async (id: string) => {
+    if (!window.confirm("Remover este modelo personalizado?")) return;
+    const { error } = await supabase.from("contract_templates").delete().eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    queryClient.invalidateQueries({ queryKey: ["contract_templates", company?.id] });
+    toast.success("Modelo removido.");
+  };
+
+  const handleApplyCustomTemplate = (tpl: ContractCustomTemplate) => {
+    if (
+      hasEditedTemplate &&
+      !window.confirm(`Aplicar o modelo "${tpl.name}" substituirá o conteúdo atual. Continuar?`)
+    ) {
+      return;
+    }
+    const nextHtml = tpl.content_html || markdownToContractHtml(tpl.content_markdown, tpl.name);
+    setContractType(tpl.contract_type || "personalizado");
+    setTitle(tpl.name);
+    setContentHtml(nextHtml);
+    setMarkdown(tpl.content_markdown || contractHtmlToMarkdown(nextHtml));
+    if (tpl.styling_config) {
+      setStyling({ ...DEFAULT_CONTRACT_STYLING, ...tpl.styling_config });
+    }
+    editorRef.current?.setHtmlContent(nextHtml);
+    setHasEditedTemplate(true);
+    setAutoSaveStatus("dirty");
+    toast.success(`Modelo "${tpl.name}" aplicado!`);
+  };
+
+  const handleApplyStructuredDataToDoc = () => {
+    if (
+      hasEditedTemplate &&
+      !window.confirm(
+        "Aplicar os dados das 8 secções irá atualizar a redação do documento A4 com os campos preenchidos. Deseja continuar?",
+      )
+    ) {
+      return;
+    }
+    const generatedMd = buildStructuredContractMarkdown({
+      title,
+      company: company || null,
+      counterpartyName,
+      counterpartyNuit,
+      counterpartyAddress,
+      data: structuredData,
+    });
+    const generatedHtml = markdownToContractHtml(generatedMd, title);
+    setMarkdown(generatedMd);
+    setContentHtml(generatedHtml);
+    editorRef.current?.setHtmlContent(generatedHtml);
+    setHasEditedTemplate(true);
+    setAutoSaveStatus("dirty");
+    toast.success("Dados das secções aplicados ao documento A4!");
+  };
+
+  const handleRestoreVersion = (ver: ContractVersion) => {
+    const nextHtml = ver.content_html || markdownToContractHtml(ver.content_markdown, ver.title);
+    setTitle(ver.title);
+    setMarkdown(ver.content_markdown || contractHtmlToMarkdown(nextHtml));
+    setContentHtml(nextHtml);
+    if (ver.structured_data) {
+      setStructuredData({ ...DEFAULT_CONTRACT_STRUCTURED_DATA, ...ver.structured_data });
+    }
+    if (ver.styling_config) {
+      setStyling({ ...DEFAULT_CONTRACT_STYLING, ...ver.styling_config });
+    }
+    editorRef.current?.setHtmlContent(nextHtml);
+    setHasEditedTemplate(true);
+    setAutoSaveStatus("dirty");
+    setIsVersionsOpen(false);
+    toast.success(`Versão v${ver.version_number} restaurada!`);
+  };
+
+  // AI Assistant handler (preserves existing Edge Function + adds confirmation before replacing)
   const handleSendAiPrompt = async (
     customPrompt?: string,
     overrideType?: ContractType,
-    forceGenerate = false
+    forceGenerate = false,
   ) => {
     const promptText = (customPrompt ?? aiPromptInput).trim();
     if (!promptText || isAiGenerating) return;
@@ -490,7 +782,7 @@ function ContratosPage() {
             content: m.content,
           })),
           contractType: effectiveType,
-          currentMarkdown: hasEditedTemplate ? markdown : undefined,
+          currentMarkdown: markdown,
           forceGenerate,
           counterpartyName: counterpartyName.trim() || undefined,
           counterpartyNuit: counterpartyNuit.trim() || undefined,
@@ -517,7 +809,7 @@ function ContratosPage() {
             const parsed = await ctx.json();
             if (parsed?.error) details = String(parsed.error);
           } catch {
-            // ignore non-json error response
+            // ignore non-json
           }
         }
         throw new Error(details);
@@ -530,20 +822,35 @@ function ContratosPage() {
       const isReady = data?.ready !== false;
       setIsInterviewPending(!isReady);
 
-      if (isReady && data?.markdown && typeof data.markdown === "string" && data.markdown.trim()) {
-        setMarkdown(data.markdown);
-        setHasEditedTemplate(true);
-      }
-      if (isReady && data?.title && typeof data.title === "string" && data.title.trim()) {
-        setTitle(data.title);
-      }
-
       const replyText =
         typeof data?.reply === "string" && data.reply.trim()
           ? data.reply
           : isReady
-            ? "O contrato foi redigido por extenso e actualizado na pré-visualização com conformidade jurídica moçambicana."
-            : "Preciso que responda às questões acima para elaborar o contrato com todos os pormenores necessários.";
+            ? "Proposta de redação preparada com base na legislação moçambicana."
+            : "Responda às questões acima para refinar o contrato.";
+
+      if (isReady && data?.markdown && typeof data.markdown === "string" && data.markdown.trim()) {
+        if (hasEditedTemplate) {
+          // Ask explicit user confirmation before overwriting existing content
+          setPendingAiReplacement({
+            markdown: data.markdown,
+            title:
+              typeof data?.title === "string" && data.title.trim() ? data.title.trim() : undefined,
+            reply: replyText,
+          });
+        } else {
+          const nextTitle =
+            typeof data?.title === "string" && data.title.trim() ? data.title.trim() : title;
+          const nextHtml = markdownToContractHtml(data.markdown, nextTitle);
+          setTitle(nextTitle);
+          setMarkdown(data.markdown);
+          setContentHtml(nextHtml);
+          editorRef.current?.setHtmlContent(nextHtml);
+          setHasEditedTemplate(true);
+          setAutoSaveStatus("dirty");
+          toast.success("Contrato redigido pela IA e aplicado na folha A4!");
+        }
+      }
 
       setAiMessages([
         ...nextMessages,
@@ -554,13 +861,8 @@ function ContratosPage() {
           timestamp: new Date().toISOString(),
         },
       ]);
-
-      if (isReady) {
-        toast.success("Contrato redigido por extenso pela IA!");
-      }
     } catch (err) {
-      const errMsg =
-        err instanceof Error ? err.message : "Erro ao processar o pedido com a IA.";
+      const errMsg = err instanceof Error ? err.message : "Erro ao processar o pedido com a IA.";
       toast.error(errMsg);
       setAiMessages([
         ...nextMessages,
@@ -576,9 +878,26 @@ function ContratosPage() {
     }
   };
 
-  const getExportPageElements = (): HTMLElement[] => {
-    return Array.from(document.querySelectorAll<HTMLElement>("#contract-export .pdf-page"));
+  const handleConfirmAiReplacement = async () => {
+    if (!pendingAiReplacement) return;
+    if (activeContractId) {
+      await createVersionSnapshot(activeContractId, "Antes de aplicar sugestão IA");
+    }
+    const nextTitle = pendingAiReplacement.title || title;
+    const nextHtml = markdownToContractHtml(pendingAiReplacement.markdown, nextTitle);
+    setTitle(nextTitle);
+    setMarkdown(pendingAiReplacement.markdown);
+    setContentHtml(nextHtml);
+    editorRef.current?.setHtmlContent(nextHtml);
+    setHasEditedTemplate(true);
+    setAutoSaveStatus("dirty");
+    setPendingAiReplacement(null);
+    toast.success("Alterações da IA aplicadas no documento A4!");
   };
+
+  // Export, Print & Email handlers (all preserved and synced with current editor markdown)
+  const getExportPageElements = (): HTMLElement[] =>
+    Array.from(document.querySelectorAll<HTMLElement>("#contract-export .pdf-page"));
 
   const handleDownloadPdf = async () => {
     setIsExportingPdf(true);
@@ -591,16 +910,14 @@ function ContratosPage() {
         counterpartyName,
         counterpartyNuit,
         counterpartyAddress,
-        city,
-        includeSignatureStamp,
+        city: structuredData.city || "Maputo",
+        documentDate: structuredData.documentDate || undefined,
+        includeSignatureStamp: structuredData.includeSignatureStamp !== false,
         filename: `${title || "contrato"}.pdf`,
       });
       toast.dismiss(toastId);
-      if (ok) {
-        toast.success("PDF gerado instantaneamente!");
-      } else {
-        toast.error("Não foi possível exportar o PDF.");
-      }
+      if (ok) toast.success("PDF gerado com sucesso!");
+      else toast.error("Não foi possível exportar o PDF.");
     } catch (err) {
       toast.dismiss(toastId);
       toast.error(err instanceof Error ? err.message : "Erro ao exportar PDF.");
@@ -620,8 +937,9 @@ function ContratosPage() {
         counterpartyName,
         counterpartyNuit,
         counterpartyAddress,
-        city,
-        includeSignatureStamp,
+        city: structuredData.city || "Maputo",
+        documentDate: structuredData.documentDate || undefined,
+        includeSignatureStamp: structuredData.includeSignatureStamp !== false,
         filename: `${title || "contrato"}.docx`,
       });
       toast.dismiss(toastId);
@@ -645,7 +963,6 @@ function ContratosPage() {
 
   const executeEmailSend = async (targetEmail: string, customMessage?: string) => {
     const pages = getExportPageElements();
-
     setIsSendingEmail(true);
     const toastId = toast.loading(`A enviar contrato em PDF para ${targetEmail}...`);
     try {
@@ -658,8 +975,9 @@ function ContratosPage() {
           counterpartyName,
           counterpartyNuit,
           counterpartyAddress,
-          city,
-          includeSignatureStamp,
+          city: structuredData.city || "Maputo",
+          documentDate: structuredData.documentDate || undefined,
+          includeSignatureStamp: structuredData.includeSignatureStamp !== false,
           filename: `${title || "contrato"}.pdf`,
         },
         toEmail: targetEmail,
@@ -698,7 +1016,7 @@ function ContratosPage() {
   if (isLoadingPlan) {
     return (
       <div className="min-h-screen bg-background">
-        <Topbar title="Contratos & Acordos (IA)" subtitle="A carregar ambiente jurídico..." />
+        <Topbar title="Contratos & Acordos (IA)" subtitle="A carregar estúdio jurídico..." />
         <div className="flex items-center justify-center py-28">
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
@@ -723,37 +1041,13 @@ function ContratosPage() {
               Exclusivo Plano Business · {formatMzn(businessPrice)}/mês
             </span>
             <h2 className="text-2xl sm:text-3xl font-black text-foreground">
-              Elabore Contratos Jurídicos Completos com IA
+              Estúdio Profissional de Contratos Jurídicos com IA
             </h2>
             <p className="mx-auto mt-3 max-w-2xl text-sm text-muted-foreground leading-relaxed">
-              A criação de contratos jurídicos com IA (Lei do Trabalho n.º 13/2023, prestação de serviços, fornecimento,
-              arrendamento e NDA adaptados a Moçambique, com logotipo e exportação <strong>PDF 4K</strong> / <strong>Word</strong>) está incluída exclusivamente no <strong>Plano Business</strong>.
+              Crie, edite diretamente sobre folhas A4, faça gestão de versões e exporte contratos jurídicos em{" "}
+              <strong>PDF 4K</strong> e <strong>Word (.docx)</strong> adaptados à legislação moçambicana — incluído no{" "}
+              <strong>Plano Business</strong>.
             </p>
-
-            <div className="mt-8 grid gap-4 text-left sm:grid-cols-3">
-              <div className="rounded-2xl border border-border bg-muted/30 p-4">
-                <Scale className="h-5 w-5 text-primary mb-2" />
-                <h3 className="text-sm font-bold text-foreground">Legislação Moçambicana</h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  IA treinada na Lei do Trabalho n.º 13/2023, Código Comercial e normas fiscais da AT.
-                </p>
-              </div>
-              <div className="rounded-2xl border border-border bg-muted/30 p-4">
-                <FileSignature className="h-5 w-5 text-primary mb-2" />
-                <h3 className="text-sm font-bold text-foreground">Multi-Página & Logotipo</h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Documentos estruturados automaticamente com cabeçalho oficial, Times New Roman e assinaturas.
-                </p>
-              </div>
-              <div className="rounded-2xl border border-border bg-muted/30 p-4">
-                <Download className="h-5 w-5 text-primary mb-2" />
-                <h3 className="text-sm font-bold text-foreground">PDF 4K, Word & Email</h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Descarregue em PDF de ultra-definição, edite em Microsoft Word ou envie por email.
-                </p>
-              </div>
-            </div>
-
             <div className="mt-8 flex justify-center">
               <Link
                 to="/painel/assinatura"
@@ -771,545 +1065,595 @@ function ContratosPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background pb-16">
-      <Topbar
-        title="Contratos & Acordos (IA)"
-        subtitle="Assistente jurídico moçambicano · Multi-página · Times New Roman & Justificado"
-      />
+    <div className="flex flex-col h-screen bg-background overflow-hidden">
+      {/* Compact Topbar */}
+      {!isFocusMode && (
+        <Topbar
+          title="Contratos & Acordos (IA)"
+          subtitle="Estúdio A4 Profissional · Edição Direta · Legislação Moçambicana"
+        />
+      )}
 
-      <div className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 space-y-5">
-        {/* Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3.5 shadow-soft">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsHistoryOpen(!isHistoryOpen)}
-              className={cn(
-                "inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition",
-                isHistoryOpen
-                  ? "border-primary bg-primary/10 text-primary"
-                  : "border-border bg-background text-foreground hover:bg-muted"
-              )}
-            >
-              <FolderOpen className="h-4 w-4" />
-              <span>Guardados ({savedContracts.length})</span>
-            </button>
+      {/* Studio Toolbar (DesignPaypa inspired clean top bar) */}
+      <div className="shrink-0 border-b border-border bg-card px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs z-10">
+        {/* Left: Saved Contracts + New + Inline Editable Title + AutoSave status */}
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => setIsHistoryOpen((v) => !v)}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition",
+              isHistoryOpen
+                ? "border-primary bg-primary/10 text-primary"
+                : "border-border bg-background text-foreground hover:bg-muted",
+            )}
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>Guardados ({savedContracts.length})</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={resetForNewContract}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted transition"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Novo Contrato</span>
-            </button>
+          <button
+            type="button"
+            onClick={resetForNewContract}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground hover:bg-muted transition"
+            title="Criar novo contrato"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Novo</span>
+          </button>
 
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold",
-                status === "finalizado"
-                  ? "bg-emerald-500/15 text-emerald-700"
-                  : "bg-amber-500/15 text-amber-700"
-              )}
-            >
-              <FileCheck2 className="h-3.5 w-3.5" />
-              {status === "finalizado" ? "Finalizado" : "Rascunho"}
-            </span>
-          </div>
+          <div className="hidden md:block h-4 w-px bg-border" />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => saveContractMutation.mutate(status)}
-              disabled={saveContractMutation.isPending}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted transition disabled:opacity-50"
-            >
-              {saveContractMutation.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="h-4 w-4" />
-              )}
-              <span>Guardar</span>
-            </button>
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setAutoSaveStatus("dirty");
+            }}
+            className="h-8 w-44 sm:w-56 rounded-lg border border-transparent hover:border-border focus:border-primary bg-transparent px-2 text-xs font-bold text-foreground focus:bg-background focus:outline-none truncate"
+            title="Clique para renomear o contrato"
+          />
 
-            <button
-              type="button"
-              onClick={handleSendEmailClick}
-              disabled={isSendingEmail}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted transition disabled:opacity-50"
-            >
-              {isSendingEmail ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Mail className="h-4 w-4" />
-              )}
-              <span className="hidden sm:inline">Email</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted transition"
-            >
-              <Printer className="h-4 w-4" />
-              <span className="hidden sm:inline">Imprimir</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadWord}
-              disabled={isExportingDocx}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-blue-600/30 bg-blue-600/10 px-3.5 text-xs font-bold text-blue-700 hover:bg-blue-600/20 transition disabled:opacity-50"
-            >
-              {isExportingDocx ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <FileText className="h-4 w-4" />
-              )}
-              <span>Word (.docx)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={isExportingPdf}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-bold text-primary-foreground shadow-soft hover:opacity-95 transition disabled:opacity-50"
-            >
-              {isExportingPdf ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Download className="h-4 w-4" />
-              )}
-              <span>PDF 4K</span>
-            </button>
-          </div>
+          {/* Auto-Save Status Pill */}
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
+              autoSaveStatus === "saving"
+                ? "bg-blue-500/10 text-blue-700"
+                : autoSaveStatus === "error"
+                  ? "bg-destructive/10 text-destructive"
+                  : autoSaveStatus === "dirty"
+                    ? "bg-amber-500/15 text-amber-700"
+                    : "bg-emerald-500/12 text-emerald-700",
+            )}
+          >
+            {autoSaveStatus === "saving" ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin" /> A guardar...
+              </>
+            ) : autoSaveStatus === "error" ? (
+              <>
+                <CloudOff className="h-3 w-3" /> Erro ao guardar
+              </>
+            ) : autoSaveStatus === "dirty" ? (
+              <>Por guardar</>
+            ) : (
+              <>
+                <CloudCheck className="h-3 w-3" /> {lastSavedAt ? `Guardado ${lastSavedAt}` : "Guardado"}
+              </>
+            )}
+          </span>
         </div>
 
-        {/* Saved Contracts Drawer */}
-        {isHistoryOpen && (
-          <div className="rounded-2xl border border-border bg-card p-4 shadow-soft animate-in fade-in duration-150">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-foreground">Contratos Guardados</h3>
-              <button
-                type="button"
-                onClick={() => setIsHistoryOpen(false)}
-                className="rounded-full p-1 text-muted-foreground hover:bg-muted"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {isLoadingContracts ? (
-              <div className="py-6 flex justify-center">
-                <Loader2 className="h-5 w-5 animate-spin text-primary" />
-              </div>
-            ) : savedContracts.length === 0 ? (
-              <p className="py-4 text-center text-xs text-muted-foreground">
-                Ainda não guardou nenhum contrato. Crie ou peça à IA e clique em &ldquo;Guardar&rdquo;.
-              </p>
-            ) : (
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {savedContracts.map((c) => (
-                  <div
-                    key={c.id}
-                    className={cn(
-                      "flex items-center justify-between gap-2 rounded-xl border p-3 transition",
-                      activeContractId === c.id
-                        ? "border-primary bg-primary/5"
-                        : "border-border bg-background hover:bg-muted/40"
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => loadContractIntoEditor(c)}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div className="truncate text-xs font-bold text-foreground">{c.title}</div>
-                      <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                        {c.counterparty_name || "Sem outorgante"} ·{" "}
-                        {new Date(c.updated_at).toLocaleDateString("pt-PT")}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteContractMutation.mutate(c.id)}
-                      className="rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition"
-                      title="Apagar contrato"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+        {/* Center: Undo/Redo + Zoom (Default 61%) + Find + Focus Mode */}
+        <div className="flex items-center gap-1.5">
+          <div className="hidden lg:flex items-center gap-0.5 rounded-lg border border-border bg-background p-0.5">
+            <button
+              type="button"
+              onClick={() => editorRef.current?.undo()}
+              disabled={!canUndo}
+              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35"
+              title="Desfazer"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => editorRef.current?.redo()}
+              disabled={!canRedo}
+              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35"
+              title="Refazer"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => editorRef.current?.openFindBar()}
+              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              title="Localizar e Substituir"
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Zoom Control — Default 61% */}
+          <div className="flex items-center gap-1 rounded-lg border border-border bg-background px-1.5 py-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                setZoom((z) => Math.max(MIN_CONTRACT_ZOOM, Number((z - 0.08).toFixed(2))))
+              }
+              className="grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+              title="Reduzir zoom"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(DEFAULT_CONTRACT_ZOOM)}
+              className="min-w-[40px] text-center text-xs font-bold tabular text-foreground hover:text-primary"
+              title="Repor zoom padrão (61%)"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setZoom((z) => Math.min(MAX_CONTRACT_ZOOM, Number((z + 0.08).toFixed(2))))
+              }
+              className="grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+              title="Aumentar zoom"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsFocusMode((v) => !v)}
+            className={cn(
+              "inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition",
+              isFocusMode
+                ? "border-primary bg-primary/10 text-primary"
+                : "border-border bg-background text-muted-foreground hover:text-foreground",
             )}
-          </div>
-        )}
+            title={isFocusMode ? "Sair do Modo Foco" : "Modo de Concentração (Foco)"}
+          >
+            {isFocusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <span className="hidden xl:inline">{isFocusMode ? "Sair Foco" : "Foco"}</span>
+          </button>
+        </div>
 
-        {/* Main Workspace Split */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-          {/* LEFT: Metadata + AI Legal Chat / Manual Editor */}
-          <div className="lg:col-span-6 space-y-5">
-            {/* Parties & Contract Configuration */}
-            <div className="rounded-2xl border border-border bg-card p-5 shadow-soft space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
-                  <Scale className="h-4 w-4 text-primary" />
-                  Dados do Contrato e Segunda Outorgante
-                </h2>
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as ContractStatus)}
-                  className="rounded-lg border border-input bg-background px-2.5 py-1 text-xs font-semibold text-foreground"
-                >
-                  <option value="rascunho">Rascunho</option>
-                  <option value="finalizado">Finalizado</option>
-                </select>
-              </div>
+        {/* Right: Versions, IA, Preview, Save, Email, Print, Word, PDF, Finalize */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setIsVersionsOpen(true)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground hover:bg-muted transition"
+            title="Histórico de versões"
+          >
+            <History className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">Versões</span>
+          </button>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                    Título do Contrato
-                  </label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Ex.: Contrato de Prestação de Serviços"
-                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
-                  />
-                </div>
+          <button
+            type="button"
+            onClick={() => {
+              setIsFocusMode(false);
+              setRightTab("ai");
+              setMobilePanel("right");
+            }}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-primary/30 bg-primary/8 px-2.5 text-xs font-bold text-primary hover:bg-primary/15 transition"
+          >
+            <Bot className="h-3.5 w-3.5" />
+            <span>IA</span>
+          </button>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                    Tipo Jurídico (Moçambique)
-                  </label>
-                  <select
-                    value={contractType}
-                    onChange={(e) => setContractType(e.target.value as ContractType)}
-                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
-                  >
-                    {CONTRACT_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+          <button
+            type="button"
+            onClick={() => setIsExportPreviewOpen(true)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground hover:bg-muted transition"
+            title="Pré-visualização A4 final antes de exportar"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span className="hidden 2xl:inline">Pré-ver</span>
+          </button>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                    Associar Cliente Registado (Opcional)
-                  </label>
-                  <select
-                    value={selectedClientId}
-                    onChange={(e) => handleSelectClient(e.target.value)}
-                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
-                  >
-                    <option value="">-- Digitar manualmente --</option>
-                    {clients.map((cl) => (
-                      <option key={cl.id} value={cl.id}>
-                        {cl.name}
-                        {cl.nuit ? ` (${cl.nuit})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+          <button
+            type="button"
+            onClick={() => saveContractMutation.mutate({ targetStatus: status })}
+            disabled={saveContractMutation.isPending}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground hover:bg-muted transition disabled:opacity-50"
+          >
+            {saveContractMutation.isPending ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">Guardar</span>
+          </button>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                    Segunda Outorgante (Nome / Empresa)
-                  </label>
-                  <input
-                    type="text"
-                    value={counterpartyName}
-                    onChange={(e) => setCounterpartyName(e.target.value)}
-                    placeholder="Nome completo ou empresa"
-                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
-                  />
-                </div>
+          <button
+            type="button"
+            onClick={handleSendEmailClick}
+            disabled={isSendingEmail}
+            className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-background text-foreground hover:bg-muted transition disabled:opacity-50"
+            title="Enviar por Email"
+          >
+            {isSendingEmail ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+          </button>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                    NUIT ou BI da Segunda Outorgante
-                  </label>
-                  <input
-                    type="text"
-                    value={counterpartyNuit}
-                    onChange={(e) => setCounterpartyNuit(e.target.value)}
-                    placeholder="Ex.: 400123456"
-                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
-                  />
-                </div>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-background text-foreground hover:bg-muted transition"
+            title="Imprimir"
+          >
+            <Printer className="h-3.5 w-3.5" />
+          </button>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                    Email da Segunda Outorgante
-                  </label>
-                  <input
-                    type="email"
-                    value={counterpartyEmail}
-                    onChange={(e) => setCounterpartyEmail(e.target.value)}
-                    placeholder="email@contraparte.co.mz"
-                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
-                  />
-                </div>
+          <button
+            type="button"
+            onClick={handleDownloadWord}
+            disabled={isExportingDocx}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-600/30 bg-blue-600/10 px-2.5 text-xs font-bold text-blue-700 hover:bg-blue-600/20 transition disabled:opacity-50"
+          >
+            {isExportingDocx ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FileText className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden md:inline">Word</span>
+          </button>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                    Cidade da Assinatura
-                  </label>
-                  <input
-                    type="text"
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="Maputo"
-                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
-                  />
-                </div>
-              </div>
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={isExportingPdf}
+            className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-3 text-xs font-bold text-primary-foreground shadow-soft hover:opacity-95 transition disabled:opacity-50"
+          >
+            {isExportingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            <span>PDF</span>
+          </button>
 
-              {company?.signature_url && (
-                <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none pt-1">
-                  <input
-                    type="checkbox"
-                    checked={includeSignatureStamp}
-                    onChange={(e) => setIncludeSignatureStamp(e.target.checked)}
-                    className="h-4 w-4 rounded border-input text-primary"
-                  />
-                  <span>Incluir assinatura / carimbo digital da empresa no bloco final</span>
-                </label>
-              )}
-            </div>
-
-            {/* Dual Mode Workspace: AI Chat vs Manual Markdown Editor */}
-            <div className="rounded-2xl border border-border bg-card shadow-soft overflow-hidden">
-              <div className="flex border-b border-border bg-muted/30 p-1.5 gap-1">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("ai")}
-                  className={cn(
-                    "flex-1 inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition",
-                    activeTab === "ai"
-                      ? "bg-card text-primary shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <Bot className="h-4 w-4" />
-                  <span>Assistente Jurídico IA (Moçambique)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("editor")}
-                  className={cn(
-                    "flex-1 inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition",
-                    activeTab === "editor"
-                      ? "bg-card text-primary shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <Edit3 className="h-4 w-4" />
-                  <span>Editor Manual do Texto</span>
-                </button>
-              </div>
-
-              {activeTab === "ai" ? (
-                <div className="flex flex-col h-[560px]">
-                  {/* Quick Template Prompt Chips */}
-                  <div className="border-b border-border bg-muted/20 px-4 py-2.5">
-                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                      Modelos Rápidos com Legislação de Moçambique
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {QUICK_AI_PROMPTS.map((q) => (
-                        <button
-                          key={q.title}
-                          type="button"
-                          disabled={isAiGenerating}
-                          onClick={() => void handleSendAiPrompt(q.prompt, q.contractType)}
-                          className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/5 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/15 transition disabled:opacity-50"
-                        >
-                          <Sparkles className="h-3 w-3" />
-                          <span>{q.title}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Conversation History */}
-                  <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-muted/10">
-                    {aiMessages.map((msg, idx) => (
-                      <div
-                        key={idx}
-                        className={cn(
-                          "flex",
-                          msg.role === "user" ? "justify-end" : "justify-start"
-                        )}
-                      >
-                        <div
-                          className={cn(
-                            "max-w-[88%] rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-xs whitespace-pre-wrap",
-                            msg.role === "user"
-                              ? "bg-primary text-primary-foreground rounded-br-sm"
-                              : "bg-card border border-border text-foreground rounded-bl-sm"
-                          )}
-                        >
-                          {msg.content}
-                        </div>
-                      </div>
-                    ))}
-                    {isAiGenerating && (
-                      <div className="flex justify-start">
-                        <div className="inline-flex items-center gap-2 rounded-2xl border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground shadow-xs">
-                          <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                          <span>A redigir cláusulas com base na legislação moçambicana...</span>
-                        </div>
-                      </div>
-                    )}
-                    <div ref={chatEndRef} />
-                  </div>
-
-                  {/* Optional Interview Status Banner + Skip Button */}
-                  {isInterviewPending && !isAiGenerating && (
-                    <div className="border-t border-amber-500/25 bg-amber-500/10 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-medium text-amber-900 dark:text-amber-200">
-                        Responda às perguntas acima ou avance já:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleSendAiPrompt(
-                            "Pode gerar já o contrato completo e bem desenvolvido por extenso com os dados que já tem até ao momento.",
-                            undefined,
-                            true
-                          )
-                        }
-                        className="rounded-full bg-amber-600 px-3 py-1 font-bold text-white hover:bg-amber-700 transition"
-                      >
-                        Gerar Contrato Mesmo Assim
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Flexible Prompt Input */}
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void handleSendAiPrompt();
-                    }}
-                    className="border-t border-border bg-card p-3 flex items-end gap-2"
-                  >
-                    <textarea
-                      rows={2}
-                      value={aiPromptInput}
-                      onChange={(e) => setAiPromptInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          void handleSendAiPrompt();
-                        }
-                      }}
-                      placeholder="Peça livremente: ex. 'Cria um contrato de trabalho a prazo certo para Técnico de TI com salário de 45.000 MT, 90 dias probatórios e cláusula de sigilo' ou peça alterações..."
-                      disabled={isAiGenerating}
-                      className="flex-1 rounded-xl border border-input bg-background px-3.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/25 resize-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={isAiGenerating || !aiPromptInput.trim()}
-                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-soft hover:opacity-95 transition disabled:opacity-45"
-                      title="Enviar instrução para IA"
-                    >
-                      {isAiGenerating ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Send className="h-4 w-4" />
-                      )}
-                    </button>
-                  </form>
-                </div>
-              ) : (
-                <div className="p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                    <span>
-                      Formatação: <code># Título</code> · <code>## Cláusula</code> ·{" "}
-                      <code>**Negrito**</code> · <code>- Item</code>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Sincronizado ao vivo
-                    </span>
-                  </div>
-                  <textarea
-                    rows={22}
-                    value={markdown}
-                    onChange={(e) => {
-                      setMarkdown(e.target.value);
-                      setHasEditedTemplate(true);
-                    }}
-                    className="w-full rounded-xl border border-input bg-background p-4 font-mono text-xs leading-relaxed text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
-                    placeholder="# CONTRATO..."
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* RIGHT: Sticky Live Multi-Page A4 Contract Preview */}
-          <div className="lg:col-span-6 lg:sticky lg:top-6">
-            <div className="rounded-2xl border border-border bg-card shadow-soft overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-3">
-                <div>
-                  <h3 className="text-sm font-bold text-foreground">
-                    Pré-visualização A4 Oficial
-                  </h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    {pageCount} {pageCount === 1 ? "página" : "páginas"} · Logotipo automático ·
-                    Times New Roman · Justificado
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewScale((s) => Math.max(0.45, Number((s - 0.08).toFixed(2))))}
-                    className="rounded-lg border border-border bg-background p-1.5 text-muted-foreground hover:text-foreground"
-                    title="Reduzir zoom"
-                  >
-                    <ZoomOut className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="min-w-[44px] text-center text-xs font-semibold text-foreground">
-                    {Math.round(previewScale * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewScale((s) => Math.min(1, Number((s + 0.08).toFixed(2))))}
-                    className="rounded-lg border border-border bg-background p-1.5 text-muted-foreground hover:text-foreground"
-                    title="Aumentar zoom"
-                  >
-                    <ZoomIn className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="max-h-[calc(100vh-190px)] overflow-auto bg-slate-200/70 p-4 sm:p-6 flex justify-center">
-                <ContractDocumentPreview
-                  idPrefix="contract-preview"
-                  company={company || null}
-                  title={title}
-                  markdown={markdown}
-                  counterpartyName={counterpartyName}
-                  counterpartyNuit={counterpartyNuit}
-                  counterpartyAddress={counterpartyAddress}
-                  city={city}
-                  includeSignatureStamp={includeSignatureStamp}
-                  scale={previewScale}
-                />
-              </div>
-            </div>
-          </div>
+          {status !== "finalizado" && (
+            <button
+              type="button"
+              onClick={() =>
+                saveContractMutation.mutate({
+                  targetStatus: "finalizado",
+                  snapshotLabel: "Contrato Finalizado",
+                })
+              }
+              disabled={saveContractMutation.isPending}
+              className="hidden sm:inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition"
+              title="Marcar contrato como finalizado e gravar versão"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Finalizar</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Offscreen 1:1 Unscaled Container for 4K PDF, Print & Email Capture */}
+      {/* Saved Contracts Drawer */}
+      {isHistoryOpen && (
+        <div className="shrink-0 border-b border-border bg-card px-4 py-3 shadow-sm max-h-56 overflow-y-auto">
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
+              Contratos Guardados ({savedContracts.length})
+            </h3>
+            <button
+              type="button"
+              onClick={() => setIsHistoryOpen(false)}
+              className="rounded-full p-1 text-muted-foreground hover:bg-muted"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {isLoadingContracts ? (
+            <div className="py-4 flex justify-center">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            </div>
+          ) : savedContracts.length === 0 ? (
+            <p className="py-3 text-center text-xs text-muted-foreground">
+              Ainda não guardou nenhum contrato. Edite na folha A4 e clique em Guardar.
+            </p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {savedContracts.map((c) => (
+                <div
+                  key={c.id}
+                  className={cn(
+                    "flex items-center justify-between gap-2 rounded-xl border p-2.5 transition",
+                    activeContractId === c.id
+                      ? "border-primary bg-primary/5"
+                      : "border-border bg-background hover:bg-muted/40",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => loadContractIntoEditor(c)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="truncate text-xs font-bold text-foreground">{c.title}</div>
+                    <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+                      {c.counterparty_name || "Sem outorgante"} ·{" "}
+                      {new Date(c.updated_at).toLocaleDateString("pt-PT")}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteContractMutation.mutate(c.id)}
+                    className="rounded-lg p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    title="Apagar contrato"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile / Tablet Panel Switcher */}
+      <div className="shrink-0 flex xl:hidden border-b border-border bg-muted/30 p-1 gap-1">
+        {(
+          [
+            { id: "left", label: "Estrutura & Estilo" },
+            { id: "center", label: "Documento A4" },
+            { id: "right", label: "Dados & IA" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setMobilePanel(tab.id)}
+            className={cn(
+              "flex-1 rounded-lg py-1.5 text-xs font-bold transition",
+              mobilePanel === tab.id
+                ? "bg-card text-primary shadow-xs"
+                : "text-muted-foreground",
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* MAIN 3-PANEL STUDIO WORKSPACE (DesignPaypa inspired) */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* LEFT PANEL: Structure, Templates, Page Navigator & Styling */}
+        {!isFocusMode && (
+          <div
+            className={cn(
+              "w-full xl:w-[260px] shrink-0 h-full min-h-0",
+              mobilePanel === "left" ? "block" : "hidden xl:block",
+            )}
+          >
+            <ContractLeftNavigator
+              company={company || null}
+              contractType={contractType}
+              contractTypeOptions={CONTRACT_TYPE_OPTIONS}
+              onSelectContractType={(t) => {
+                setContractType(t);
+                setAutoSaveStatus("dirty");
+              }}
+              clauses={clauses}
+              onJumpToClause={(idx) => {
+                setMobilePanel("center");
+                editorRef.current?.jumpToClauseIndex(idx);
+              }}
+              onAddNewClause={() => {
+                setMobilePanel("center");
+                editorRef.current?.insertNewClause();
+              }}
+              pageCount={pageCount}
+              activePage={activePage}
+              onJumpToPage={(p) => {
+                setMobilePanel("center");
+                editorRef.current?.jumpToPageNumber(p);
+              }}
+              styling={styling}
+              onChangeStyling={(next) => {
+                setStyling(next);
+                setAutoSaveStatus("dirty");
+              }}
+              customTemplates={customTemplates}
+              onApplyCustomTemplate={handleApplyCustomTemplate}
+              onSaveAsCustomTemplate={() => void handleSaveAsCustomTemplate()}
+              onDeleteCustomTemplate={(id) => void handleDeleteCustomTemplate(id)}
+            />
+          </div>
+        )}
+
+        {/* CENTER PANEL: Rich Toolbar + Directly Editable A4 Canvas (Default 61% zoom) */}
+        <div
+          className={cn(
+            "flex-1 min-w-0 h-full min-h-0",
+            mobilePanel === "center" ? "block" : "hidden xl:block",
+          )}
+        >
+          <ContractA4Editor
+            ref={editorRef}
+            initialHtml={contentHtml}
+            company={company || null}
+            title={title}
+            counterpartyName={counterpartyName}
+            counterpartyNuit={counterpartyNuit}
+            structuredData={structuredData}
+            styling={styling}
+            zoom={zoom}
+            onChangeHtml={handleHtmlChange}
+            onSelectionTextChange={setSelectedEditorText}
+            onPageMetricsChange={(total, current) => {
+              setPageCount(total);
+              setActivePage(current);
+            }}
+            onCanUndoRedoChange={(u, r) => {
+              setCanUndo(u);
+              setCanRedo(r);
+            }}
+          />
+        </div>
+
+        {/* RIGHT PANEL: 8 Structured Data Sections + Legal AI Assistant */}
+        {!isFocusMode && (
+          <div
+            className={cn(
+              "w-full xl:w-[340px] shrink-0 h-full min-h-0",
+              mobilePanel === "right" ? "block" : "hidden xl:block",
+            )}
+          >
+            <ContractRightInspector
+              activeTab={rightTab}
+              onChangeTab={setRightTab}
+              title={title}
+              onChangeTitle={(v) => {
+                setTitle(v);
+                setAutoSaveStatus("dirty");
+              }}
+              contractType={contractType}
+              onChangeContractType={(v) => {
+                setContractType(v);
+                setAutoSaveStatus("dirty");
+              }}
+              contractTypeOptions={CONTRACT_TYPE_OPTIONS}
+              status={status}
+              onChangeStatus={(v) => {
+                setStatus(v);
+                setAutoSaveStatus("dirty");
+              }}
+              clients={clients}
+              selectedClientId={selectedClientId}
+              onSelectClient={handleSelectClient}
+              counterpartyName={counterpartyName}
+              onChangeCounterpartyName={(v) => {
+                setCounterpartyName(v);
+                setAutoSaveStatus("dirty");
+              }}
+              counterpartyNuit={counterpartyNuit}
+              onChangeCounterpartyNuit={(v) => {
+                setCounterpartyNuit(v);
+                setAutoSaveStatus("dirty");
+              }}
+              counterpartyEmail={counterpartyEmail}
+              onChangeCounterpartyEmail={(v) => {
+                setCounterpartyEmail(v);
+                setAutoSaveStatus("dirty");
+              }}
+              counterpartyPhone={counterpartyPhone}
+              onChangeCounterpartyPhone={(v) => {
+                setCounterpartyPhone(v);
+                setAutoSaveStatus("dirty");
+              }}
+              counterpartyAddress={counterpartyAddress}
+              onChangeCounterpartyAddress={(v) => {
+                setCounterpartyAddress(v);
+                setAutoSaveStatus("dirty");
+              }}
+              structuredData={structuredData}
+              onChangeStructuredData={(next) => {
+                setStructuredData(next);
+                setAutoSaveStatus("dirty");
+              }}
+              hasCompanySignature={Boolean(company?.signature_url)}
+              onApplyStructuredDataToDoc={handleApplyStructuredDataToDoc}
+              aiMessages={aiMessages}
+              aiPromptInput={aiPromptInput}
+              onChangeAiPromptInput={setAiPromptInput}
+              isAiGenerating={isAiGenerating}
+              isInterviewPending={isInterviewPending}
+              selectedEditorText={selectedEditorText}
+              pendingAiReplacement={pendingAiReplacement}
+              onConfirmAiReplacement={() => void handleConfirmAiReplacement()}
+              onDismissAiReplacement={() => setPendingAiReplacement(null)}
+              onSendAiPrompt={(p, t, f) => void handleSendAiPrompt(p, t, f)}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Pre-Export Official Multi-Page A4 Preview Modal */}
+      {isExportPreviewOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex w-full max-w-4xl h-[90vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-extrabold text-foreground">
+                  Pré-visualização Oficial Antes da Exportação
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Verifique a paginação A4 final antes de transferir em PDF 4K ou Word (.docx)
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadWord}
+                  disabled={isExportingDocx}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-600/30 bg-blue-600/10 px-3 text-xs font-bold text-blue-700"
+                >
+                  <FileText className="h-3.5 w-3.5" /> Word (.docx)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={isExportingPdf}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-bold text-primary-foreground"
+                >
+                  <Download className="h-3.5 w-3.5" /> PDF 4K
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsExportPreviewOpen(false)}
+                  className="rounded-full p-1.5 text-muted-foreground hover:bg-muted"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-200/80 p-6 flex justify-center">
+              <ContractDocumentPreview
+                idPrefix="contract-modal-preview"
+                company={company || null}
+                title={title}
+                markdown={markdown}
+                counterpartyName={counterpartyName}
+                counterpartyNuit={counterpartyNuit}
+                counterpartyAddress={counterpartyAddress}
+                city={structuredData.city || "Maputo"}
+                documentDate={structuredData.documentDate || undefined}
+                includeSignatureStamp={structuredData.includeSignatureStamp !== false}
+                scale={0.78}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Version History Modal */}
+      <ContractVersionsModal
+        isOpen={isVersionsOpen}
+        onClose={() => setIsVersionsOpen(false)}
+        versions={versions}
+        isLoading={isLoadingVersions}
+        onRestoreVersion={handleRestoreVersion}
+        onCreateManualSnapshot={() => snapshotMutation.mutate()}
+        isCreatingSnapshot={snapshotMutation.isPending}
+      />
+
+      {/* Offscreen 1:1 Unscaled Container for Print & Email Capture */}
       <div
         id="contract-export-container"
         style={{
@@ -1331,8 +1675,9 @@ function ContratosPage() {
           counterpartyName={counterpartyName}
           counterpartyNuit={counterpartyNuit}
           counterpartyAddress={counterpartyAddress}
-          city={city}
-          includeSignatureStamp={includeSignatureStamp}
+          city={structuredData.city || "Maputo"}
+          documentDate={structuredData.documentDate || undefined}
+          includeSignatureStamp={structuredData.includeSignatureStamp !== false}
           isExportMode
           scale={1}
         />

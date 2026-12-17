@@ -171,6 +171,7 @@ import { usePainelContext } from "@/hooks/use-painel-context";
 import { useOnboarding } from "@/hooks/use-onboarding";
 import { useProPlan } from "@/hooks/use-pro-plan";
 import { Download } from "lucide-react";
+import { WhatsAppIcon, useSupportWhatsApp } from "@/components/whatsapp-support-button";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -216,6 +217,7 @@ export function AppSidebar() {
     daysLeft,
   } = useProPlan();
   const company = painelCtx?.company || resolvedCompany;
+  const { url: supportWhatsAppUrl } = useSupportWhatsApp({ company });
   const isHrOnlyAccount = painelCtx?.role === "hr_manager";
   const isFinanceOnlyAccount = painelCtx?.role === "finance_manager";
   const hrProfile = painelCtx?.hr_profile || null;
@@ -400,6 +402,26 @@ export function AppSidebar() {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
+              <SidebarMenuItem className="pt-1.5">
+                <SidebarMenuButton
+                  asChild
+                  tooltip="Suporte WhatsApp"
+                  className="h-10 rounded-xl bg-gradient-to-r from-[#25D366] to-[#128C7E] text-white font-bold shadow-sm hover:opacity-95 hover:text-white active:text-white"
+                >
+                  <a
+                    href={supportWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between w-full"
+                  >
+                    <div className="flex items-center gap-2">
+                      <WhatsAppIcon className="h-4 w-4 shrink-0 text-white" />
+                      <span className="truncate text-white">Suporte WhatsApp</span>
+                    </div>
+                    <span className="h-2 w-2 rounded-full bg-white animate-pulse shrink-0 group-data-[collapsible=icon]:hidden" />
+                  </a>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

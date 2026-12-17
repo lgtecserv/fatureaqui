@@ -3,6 +3,10 @@ import { Loader2, X, Sparkles, Tag, Layers, DollarSign, Hash } from "lucide-reac
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  PRODUCT_DESCRIPTION_MAX_LENGTH,
+  PRODUCT_NAME_MAX_LENGTH,
+} from "@/lib/utils/catalogLimits";
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -73,6 +77,14 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
     mutationFn: async () => {
       if (!companyId) throw new Error("ID da empresa não informado");
       if (!formData.name.trim()) throw new Error("O nome do artigo ou serviço é obrigatório");
+      if (formData.name.trim().length > PRODUCT_NAME_MAX_LENGTH) {
+        throw new Error(`O nome deve ter no máximo ${PRODUCT_NAME_MAX_LENGTH} caracteres.`);
+      }
+      if (formData.description.trim().length > PRODUCT_DESCRIPTION_MAX_LENGTH) {
+        throw new Error(
+          `A descrição detalhada deve ter no máximo ${PRODUCT_DESCRIPTION_MAX_LENGTH} caracteres para não desformatar os documentos.`,
+        );
+      }
       if (!formData.price.trim() || isNaN(parseFloat(formData.price))) {
         throw new Error("O preço unitário é obrigatório");
       }
@@ -263,31 +275,77 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
 
           {/* Nome */}
           <div>
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
-              Nome do Artigo ou Serviço *
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Nome do Artigo ou Serviço *
+              </label>
+              <span
+                className={`text-[11px] font-semibold tabular ${
+                  formData.name.length > PRODUCT_NAME_MAX_LENGTH
+                    ? "text-destructive"
+                    : formData.name.length >= Math.floor(PRODUCT_NAME_MAX_LENGTH * 0.85)
+                      ? "text-amber-600"
+                      : "text-muted-foreground"
+                }`}
+              >
+                {formData.name.length}/{PRODUCT_NAME_MAX_LENGTH}
+              </span>
+            </div>
             <input 
               type="text" 
               required
+              maxLength={PRODUCT_NAME_MAX_LENGTH}
               placeholder={formData.type === "servico" ? "Ex: Manutenção de Computadores, Criação de Website..." : "Ex: Computador Portátil, Ar-condicionado 12.000 BTU..."}
               value={formData.name}
-              onChange={e => setFormData({ ...formData, name: e.target.value })}
+              onChange={e => setFormData({ ...formData, name: e.target.value.slice(0, PRODUCT_NAME_MAX_LENGTH) })}
               className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" 
             />
           </div>
           
           {/* Descrição */}
           <div>
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
-              Descrição Detalhada (Opcional)
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Descrição Detalhada (Opcional)
+              </label>
+              <span
+                className={`text-[11px] font-semibold tabular ${
+                  formData.description.length > PRODUCT_DESCRIPTION_MAX_LENGTH
+                    ? "text-destructive"
+                    : formData.description.length >= Math.floor(PRODUCT_DESCRIPTION_MAX_LENGTH * 0.85)
+                      ? "text-amber-600"
+                      : "text-muted-foreground"
+                }`}
+              >
+                {formData.description.length}/{PRODUCT_DESCRIPTION_MAX_LENGTH}
+              </span>
+            </div>
             <textarea 
-              rows={2}
-              placeholder="Descreva detalhes que podem aparecer na fatura ou cotação..."
+              rows={3}
+              maxLength={PRODUCT_DESCRIPTION_MAX_LENGTH}
+              placeholder="Descreva brevemente detalhes que aparecem na fatura ou cotação..."
               value={formData.description}
-              onChange={e => setFormData({ ...formData, description: e.target.value })}
-              className="w-full rounded-xl border border-border bg-background p-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 resize-none" 
+              onChange={e =>
+                setFormData({
+                  ...formData,
+                  description: e.target.value.slice(0, PRODUCT_DESCRIPTION_MAX_LENGTH),
+                })
+              }
+              className={`w-full rounded-xl border bg-background p-3 text-sm focus:outline-none focus:ring-2 resize-none ${
+                formData.description.length > PRODUCT_DESCRIPTION_MAX_LENGTH
+                  ? "border-destructive focus:border-destructive focus:ring-destructive/20"
+                  : "border-border focus:border-primary focus:ring-primary/20"
+              }`}
             />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {formData.description.length > PRODUCT_DESCRIPTION_MAX_LENGTH ? (
+                <span className="font-semibold text-destructive">
+                  Excede o limite de {PRODUCT_DESCRIPTION_MAX_LENGTH} caracteres. Reduza o texto para guardar.
+                </span>
+              ) : (
+                <>Limite de {PRODUCT_DESCRIPTION_MAX_LENGTH} caracteres para manter o layout da fatura e PDF sempre limpo.</>
+              )}
+            </p>
           </div>
 
           {/* Grid: Preço & Unidade */}

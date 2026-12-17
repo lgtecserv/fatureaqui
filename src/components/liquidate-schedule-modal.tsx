@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, Receipt, Repeat, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, Receipt, Repeat, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { MT } from "@/lib/format";
@@ -10,6 +10,7 @@ import {
   RECURRENCE_LABELS,
   SCHEDULE_PAYMENT_METHODS,
   formatDatePt,
+  getScheduleRemainingAmount,
   liquidatePaymentSchedule,
 } from "@/lib/payment-schedules";
 import type { Company, PaymentSchedule, PaymentScheduleMethod } from "@/types";
@@ -37,7 +38,8 @@ export function LiquidateScheduleModal({
 
   useEffect(() => {
     if (!schedule) return;
-    setPaidAmount(String(schedule.amount));
+    const remaining = getScheduleRemainingAmount(schedule);
+    setPaidAmount(String(remaining > 0 ? remaining : schedule.amount));
     setPaidDate(toLocalIsoDate());
     setPaymentMethod(schedule.payment_method);
     setAccountDetails(schedule.payment_account_details || "");
@@ -47,12 +49,27 @@ export function LiquidateScheduleModal({
   if (!schedule || !company || typeof document === "undefined") return null;
 
   const hasLinkedInvoice = Boolean(schedule.document_id && schedule.direction === "receivable");
+  const alreadyPaid = Math.max(0, Number(schedule.paid_amount) || 0);
+  const remainingBefore = getScheduleRemainingAmount(schedule);
+  const parsedPayNow = Number.isFinite(parseFloat(paidAmount)) ? parseFloat(paidAmount) : 0;
+  const isExceeding = parsedPayNow > remainingBefore + 0.01;
+  const projectedRemaining =
+    parsedPayNow > 0 && !isExceeding
+      ? Math.max(0, Math.round((remainingBefore - parsedPayNow + Number.EPSILON) * 100) / 100)
+      : remainingBefore;
+  const isPartialEntry = parsedPayNow > 0 && !isExceeding && projectedRemaining > 0.01;
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericAmount = parseFloat(paidAmount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       toast.error("Indique o valor efetivamente pago/recebido.");
+      return;
+    }
+    if (numericAmount > remainingBefore + 0.01) {
+      toast.error(
+        `O valor não pode ultrapassar o saldo pendente de ${MT(remainingBefore)}.`,
+      );
       return;
     }
 
@@ -72,14 +89,19 @@ export function LiquidateScheduleModal({
       if (res.receiptNumber) {
         details.push(`Recibo ${res.receiptNumber} emitido`);
       }
+      if (res.isPartial) {
+        details.push(`restam ${MT(res.remainingAfter)} pendentes`);
+      }
       if (res.nextDueDate) {
         details.push(`próximo ciclo agendado para ${formatDatePt(res.nextDueDate)}`);
       }
 
       toast.success(
-        details.length > 0
-          ? `Pagamento confirmado (${details.join(" · ")})!`
-          : "Pagamento confirmado como liquidado!",
+        res.isPartial
+          ? `Pagamento parcial registado (${details.join(" · ")})!`
+          : details.length > 0
+            ? `Pagamento confirmado (${details.join(" · ")})!`
+            : "Pagamento confirmado como liquidado!",
       );
 
       await Promise.all([
@@ -125,26 +147,43 @@ export function LiquidateScheduleModal({
 
         <form onSubmit={handleConfirm} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
-            <div className="rounded-2xl bg-muted/40 p-3 flex items-center justify-between gap-2 text-xs">
-              <span className="text-muted-foreground">
-                Valor previsto ({formatDatePt(schedule.due_date)}):
-              </span>
-              <span className="font-extrabold tabular text-foreground">{MT(schedule.amount)}</span>
+            <div className="rounded-2xl bg-muted/40 p-3 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">
+                  Valor previsto ({formatDatePt(schedule.due_date)}):
+                </span>
+                <span className="font-bold tabular text-foreground">{MT(schedule.amount)}</span>
+              </div>
+              {alreadyPaid > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Já pago anteriormente:</span>
+                  <span className="font-bold tabular text-primary">− {MT(alreadyPaid)}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5">
+                <span className="font-bold text-foreground">Saldo pendente atual:</span>
+                <span className="font-extrabold tabular text-foreground">{MT(remainingBefore)}</span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="min-w-0">
                 <label className="mb-1 block text-xs font-semibold text-muted-foreground">
-                  Valor Pago (MT) *
+                  Valor Pago Agora (MT) *
                 </label>
                 <input
                   type="number"
                   required
                   min="0.01"
+                  max={remainingBefore}
                   step="0.01"
                   value={paidAmount}
                   onChange={(e) => setPaidAmount(e.target.value)}
-                  className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm font-bold tabular text-foreground focus:border-primary focus:outline-none"
+                  className={`h-10 w-full min-w-0 rounded-xl border bg-background px-3 text-sm font-bold tabular text-foreground focus:outline-none ${
+                    isExceeding
+                      ? "border-destructive focus:border-destructive"
+                      : "border-border focus:border-primary"
+                  }`}
                 />
               </div>
               <div className="min-w-0">
@@ -160,6 +199,26 @@ export function LiquidateScheduleModal({
                 />
               </div>
             </div>
+
+            {isExceeding && (
+              <div className="flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  O valor digitado ultrapassa o saldo pendente de <strong>{MT(remainingBefore)}</strong>.
+                </span>
+              </div>
+            )}
+
+            {isPartialEntry && (
+              <div className="flex items-start gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Pagamento parcial:</strong> após este registo, permanecerão{" "}
+                  <strong>{MT(projectedRemaining)}</strong> pendentes nesta{" "}
+                  {schedule.direction === "receivable" ? "cobrança" : "despesa"}.
+                </span>
+              </div>
+            )}
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-muted-foreground">
@@ -177,6 +236,26 @@ export function LiquidateScheduleModal({
                 ))}
               </select>
             </div>
+
+            {isExceeding && (
+              <div className="flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  O valor digitado ultrapassa o saldo pendente de <strong>{MT(remainingBefore)}</strong>.
+                </span>
+              </div>
+            )}
+
+            {isPartialEntry && (
+              <div className="flex items-start gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Pagamento parcial:</strong> após este registo, permanecerão{" "}
+                  <strong>{MT(projectedRemaining)}</strong> pendentes nesta{" "}
+                  {schedule.direction === "receivable" ? "cobrança" : "despesa"}.
+                </span>
+              </div>
+            )}
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-muted-foreground">
@@ -231,7 +310,7 @@ export function LiquidateScheduleModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || isExceeding}
               className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2 text-xs sm:text-sm font-bold text-primary-foreground shadow-soft hover:opacity-95 disabled:opacity-60 transition"
             >
               {submitting ? (
@@ -239,7 +318,7 @@ export function LiquidateScheduleModal({
               ) : (
                 <CheckCircle2 className="h-4 w-4" />
               )}
-              Confirmar Liquidado
+              {isPartialEntry ? "Confirmar Parcial" : "Confirmar Liquidado"}
             </button>
           </div>
         </form>

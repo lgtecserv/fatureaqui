@@ -87,6 +87,35 @@ export function getEffectiveScheduleStatus(
 }
 
 /**
+ * Returns the remaining open balance for a schedule entry (`amount - paid_amount`),
+ * or 0 when already paid or cancelled.
+ */
+export function getScheduleRemainingAmount(
+  schedule: Pick<PaymentSchedule, "amount" | "paid_amount" | "status">,
+): number {
+  if (schedule.status === "paid" || schedule.status === "cancelled") {
+    return 0;
+  }
+  const total = Math.max(0, Number(schedule.amount) || 0);
+  const paid = Math.max(0, Number(schedule.paid_amount) || 0);
+  const remaining = Math.round((Math.max(0, total - paid) + Number.EPSILON) * 100) / 100;
+  return remaining <= 0.01 ? 0 : remaining;
+}
+
+/**
+ * True when a still-open schedule already has partial payment(s) recorded.
+ */
+export function isSchedulePartiallyPaid(
+  schedule: Pick<PaymentSchedule, "amount" | "paid_amount" | "status">,
+): boolean {
+  if (schedule.status === "paid" || schedule.status === "cancelled") {
+    return false;
+  }
+  const paid = Math.max(0, Number(schedule.paid_amount) || 0);
+  return paid > 0.005 && getScheduleRemainingAmount(schedule) > 0.01;
+}
+
+/**
  * Advances a YYYY-MM-DD date cleanly by the recurrence interval,
  * clamping month-end days (e.g. Jan 31 -> Feb 28/29 -> Mar 31) via anchorDay.
  */
@@ -193,6 +222,8 @@ export function buildWhatsAppReminderUrl(
     | "counterparty_phone"
     | "title"
     | "amount"
+    | "paid_amount"
+    | "status"
     | "due_date"
     | "payment_method"
     | "payment_account_details"
@@ -207,10 +238,12 @@ export function buildWhatsAppReminderUrl(
 ): string | null {
   const rawPhone = (schedule.counterparty_phone || "").replace(/[^\d]/g, "");
   const phone = rawPhone.length === 9 && rawPhone.startsWith("8") ? `258${rawPhone}` : rawPhone;
+  const remaining = getScheduleRemainingAmount(schedule);
+  const isPartial = isSchedulePartiallyPaid(schedule);
   const amountFormatted = new Intl.NumberFormat("pt-MZ", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(Number(schedule.amount) || 0);
+  }).format(remaining > 0 ? remaining : Number(schedule.amount) || 0);
 
   const methodText = SCHEDULE_PAYMENT_METHODS[schedule.payment_method] || schedule.payment_method;
   const accountInfo =
@@ -220,7 +253,9 @@ export function buildWhatsAppReminderUrl(
   const lines = [
     `Olá *${schedule.counterparty_name}*,`,
     `Lembrete amigável referente a *${schedule.title}*:`,
-    `• Valor: *${amountFormatted} MT*`,
+    isPartial
+      ? `• Valor remanescente pendente: *${amountFormatted} MT*`
+      : `• Valor: *${amountFormatted} MT*`,
     `• Data prevista: *${formatDatePt(schedule.due_date)}*`,
     `• Método: *${methodText}*${accountInfo ? ` (${accountInfo})` : ""}`,
     company?.name ? `\nCom os melhores cumprimentos,\n*${company.name}*` : "",

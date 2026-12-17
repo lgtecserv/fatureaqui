@@ -219,6 +219,7 @@ function FacturacaoPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["documents"] });
       queryClient.invalidateQueries({ queryKey: ["reference_doc_search"] });
+      queryClient.invalidateQueries({ queryKey: ["payment_schedules"] });
       toast.success("Documento anulado com sucesso.");
       setDocToCancel(null);
     },

@@ -49,6 +49,8 @@ import {
   formatDatePt,
   getDaysUntilDue,
   getEffectiveScheduleStatus,
+  getScheduleRemainingAmount,
+  isSchedulePartiallyPaid,
 } from "@/lib/payment-schedules";
 import type { Company, PaymentSchedule } from "@/types";
 
@@ -182,7 +184,8 @@ function PagamentosAgendaPage() {
 
     for (const { item, effectiveStatus, daysUntil } of periodScopedEnriched) {
       if (effectiveStatus === "paid" || effectiveStatus === "cancelled") continue;
-      const amt = Number(item.amount) || 0;
+      const amt = getScheduleRemainingAmount(item);
+      if (amt <= 0) continue;
 
       if (item.direction === "receivable") {
         receivableTotal += amt;
@@ -399,6 +402,10 @@ function PagamentosAgendaPage() {
     const { item, effectiveStatus, daysUntil } = entry;
     const isReceivable = item.direction === "receivable";
     const isActive = effectiveStatus === "pending" || effectiveStatus === "overdue";
+    const remainingAmt = getScheduleRemainingAmount(item);
+    const isPartial = isSchedulePartiallyPaid(item);
+    const paidPct =
+      item.amount > 0 ? Math.min(100, Math.round(((Number(item.paid_amount) || 0) / Number(item.amount)) * 100)) : 0;
     const reminderLabels = (item.remind_days_before || [])
       .slice()
       .sort((a, b) => b - a)
@@ -435,6 +442,12 @@ function PagamentosAgendaPage() {
               </span>
 
               {renderDueBadge(daysUntil, effectiveStatus)}
+
+              {isPartial && (
+                <span className="inline-flex items-center rounded-full bg-amber-500/15 border border-amber-500/35 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  Parcial ({paidPct}%)
+                </span>
+              )}
 
               {item.total_installments > 1 && (
                 <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-foreground">
@@ -491,8 +504,21 @@ function PagamentosAgendaPage() {
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-3 lg:flex-nowrap lg:border-t-0 lg:pt-0 lg:gap-4">
             <div className="text-left lg:text-right shrink-0">
               <div className="text-base sm:text-lg font-extrabold tabular text-foreground">
-                {MT(item.amount)}
+                {MT(isActive ? remainingAmt : item.amount)}
               </div>
+              {isPartial && (
+                <div className="mt-0.5 space-y-1">
+                  <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    Pago {MT(item.paid_amount)} de {MT(item.amount)}
+                  </div>
+                  <div className="h-1.5 w-28 overflow-hidden rounded-full bg-muted lg:ml-auto">
+                    <div
+                      className="h-full rounded-full bg-primary transition-all"
+                      style={{ width: `${paidPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
               {effectiveStatus === "paid" && item.paid_amount > 0 && (
                 <div className="text-[11px] font-semibold text-primary">
                   Pago: {MT(item.paid_amount)}
@@ -508,7 +534,13 @@ function PagamentosAgendaPage() {
                   className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground shadow-soft hover:opacity-95 transition whitespace-nowrap"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  {isReceivable ? "Recebido" : "Pagar"}
+                  {isPartial
+                    ? isReceivable
+                      ? "Receber Restante"
+                      : "Pagar Restante"
+                    : isReceivable
+                      ? "Recebido"
+                      : "Pagar"}
                 </button>
               )}
 
@@ -925,23 +957,33 @@ function PagamentosAgendaPage() {
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {selectedDayEntries.map(({ item, effectiveStatus }) => (
+                  {selectedDayEntries.map(({ item, effectiveStatus }) => {
+                    const remaining = getScheduleRemainingAmount(item);
+                    const isPartial = isSchedulePartiallyPaid(item);
+                    return (
                     <div
                       key={item.id}
                       className="rounded-xl border border-border bg-background p-3 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${
-                            item.direction === "receivable"
-                              ? "bg-primary-soft text-primary"
-                              : "bg-amber-500/15 text-amber-700"
-                          }`}
-                        >
-                          {item.direction === "receivable" ? "A Receber" : "A Pagar"}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${
+                              item.direction === "receivable"
+                                ? "bg-primary-soft text-primary"
+                                : "bg-amber-500/15 text-amber-700"
+                            }`}
+                          >
+                            {item.direction === "receivable" ? "A Receber" : "A Pagar"}
+                          </span>
+                          {isPartial && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700">
+                              Parcial
+                            </span>
+                          )}
+                        </div>
                         <span className="font-extrabold text-sm tabular text-foreground">
-                          {MT(item.amount)}
+                          {MT(effectiveStatus === "paid" ? item.amount : remaining)}
                         </span>
                       </div>
                       <div className="text-sm font-bold text-foreground">
@@ -950,13 +992,22 @@ function PagamentosAgendaPage() {
                       <div className="text-xs text-muted-foreground">
                         {item.title} · {SCHEDULE_PAYMENT_METHODS[item.payment_method]}
                       </div>
+                      {isPartial && (
+                        <div className="text-[11px] font-semibold text-amber-700">
+                          Pago {MT(item.paid_amount)} de {MT(item.amount)} · Falta {MT(remaining)}
+                        </div>
+                      )}
                       {effectiveStatus !== "paid" ? (
                         <button
                           type="button"
                           onClick={() => setLiquidatingSchedule(item)}
                           className="w-full rounded-lg bg-primary py-1.5 text-xs font-bold text-primary-foreground hover:opacity-95"
                         >
-                          Marcar como {item.direction === "receivable" ? "Recebido" : "Pago"}
+                          {isPartial
+                            ? item.direction === "receivable"
+                              ? "Receber Restante"
+                              : "Pagar Restante"
+                            : `Marcar como ${item.direction === "receivable" ? "Recebido" : "Pago"}`}
                         </button>
                       ) : (
                         <div className="text-center text-[11px] font-bold text-primary">
@@ -964,7 +1015,8 @@ function PagamentosAgendaPage() {
                         </div>
                       )}
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               )}
             </div>

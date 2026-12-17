@@ -11,6 +11,8 @@ import {
   getDaysUntilDue,
   getDefaultCompanyAccountDetails,
   getEffectiveScheduleStatus,
+  getScheduleRemainingAmount,
+  isSchedulePartiallyPaid,
 } from "@/lib/utils/paymentScheduleMath";
 import type {
   Company,
@@ -33,6 +35,8 @@ export {
   getDaysUntilDue,
   getDefaultCompanyAccountDetails,
   getEffectiveScheduleStatus,
+  getScheduleRemainingAmount,
+  isSchedulePartiallyPaid,
 };
 export type { InstallmentPlanItem } from "@/lib/utils/paymentScheduleMath";
 
@@ -160,17 +164,45 @@ export interface LiquidateScheduleInput {
 }
 
 /**
- * Marks a scheduled payment as paid, optionally issues an AT-sequential Receipt (RC)
- * & updates the linked Invoice (FT) status, and spawns the next cycle if recurring.
+ * Records a full or partial payment against a scheduled entry, optionally issues
+ * an AT-sequential Receipt (RC) & updates the linked Invoice (FT) status, and spawns
+ * the next cycle only once fully settled.
  */
 export async function liquidatePaymentSchedule(input: LiquidateScheduleInput): Promise<{
   receiptNumber?: string;
   nextDueDate?: string;
+  isPartial: boolean;
+  remainingAfter: number;
 }> {
   const { schedule, company } = input;
   if (schedule.status === "paid") {
     throw new Error("Este pagamento já foi liquidado anteriormente.");
   }
+
+  const totalScheduled = Math.round((Number(schedule.amount) + Number.EPSILON) * 100) / 100;
+  const alreadyPaid = Math.round((Math.max(0, Number(schedule.paid_amount) || 0) + Number.EPSILON) * 100) / 100;
+  const remainingBefore = getScheduleRemainingAmount(schedule);
+  const paidNow = Math.round((Number(input.paidAmount) + Number.EPSILON) * 100) / 100;
+
+  if (!Number.isFinite(paidNow) || paidNow <= 0) {
+    throw new Error("Indique um valor pago superior a zero.");
+  }
+  if (remainingBefore <= 0.01) {
+    throw new Error("Este pagamento já não possui saldo pendente.");
+  }
+  if (paidNow > remainingBefore + 0.01) {
+    throw new Error(
+      `O valor pago (${paidNow.toFixed(2)} MT) ultrapassa o saldo pendente (${remainingBefore.toFixed(2)} MT).`,
+    );
+  }
+
+  const effectivePaidNow = Math.min(paidNow, remainingBefore);
+  const nextPaidAmount = Math.round((alreadyPaid + effectivePaidNow + Number.EPSILON) * 100) / 100;
+  const rawRemainingAfter = Math.round((Math.max(0, totalScheduled - nextPaidAmount) + Number.EPSILON) * 100) / 100;
+  const isFullSettlement = rawRemainingAfter <= 0.01;
+  const remainingAfter = isFullSettlement ? 0 : rawRemainingAfter;
+  const isPartial = !isFullSettlement;
+
   const nowIso = new Date().toISOString();
   let createdReceiptId: string | null = null;
   let receiptNumber: string | undefined;
@@ -207,7 +239,7 @@ export async function liquidatePaymentSchedule(input: LiquidateScheduleInput): P
         1 +
         (ftDoc.has_iva ? (ftDoc.iva_rate ?? 16) / 100 : 0) +
         (ftDoc.has_ispc ? (ftDoc.ispc_rate ?? 3) / 100 : 0);
-      const netBase = input.paidAmount / (taxMultiplier || 1);
+      const netBase = effectivePaidNow / (taxMultiplier || 1);
       const rcIva = ftDoc.has_iva ? netBase * ((ftDoc.iva_rate ?? 16) / 100) : 0;
       const rcIspc = ftDoc.has_ispc ? netBase * ((ftDoc.ispc_rate ?? 3) / 100) : 0;
 
@@ -241,15 +273,15 @@ export async function liquidatePaymentSchedule(input: LiquidateScheduleInput): P
           total_discount: 0,
           total_iva: Number(rcIva.toFixed(2)),
           total_ispc: Number(rcIspc.toFixed(2)),
-          total: Number(input.paidAmount.toFixed(2)),
+          total: Number(effectivePaidNow.toFixed(2)),
           payment_method: mappedDocMethod,
-          amount_paid: Number(input.paidAmount.toFixed(2)),
+          amount_paid: Number(effectivePaidNow.toFixed(2)),
           payment_date: input.paidDate,
           reference_invoice: ftDoc.number,
           reference_date: ftDoc.date,
-          observations: `Liquidado via ${SCHEDULE_PAYMENT_METHODS[input.paymentMethod]}${
-            input.paymentAccountDetails ? ` (${input.paymentAccountDetails})` : ""
-          }`,
+          observations: `${isPartial ? "Pagamento parcial" : "Liquidado"} via ${
+            SCHEDULE_PAYMENT_METHODS[input.paymentMethod]
+          }${input.paymentAccountDetails ? ` (${input.paymentAccountDetails})` : ""}`,
           has_iva: Boolean(ftDoc.has_iva),
           has_ispc: Boolean(ftDoc.has_ispc),
           iva_rate: ftDoc.has_iva ? (ftDoc.iva_rate ?? 16) : 0,
@@ -283,25 +315,32 @@ export async function liquidatePaymentSchedule(input: LiquidateScheduleInput): P
     }
   }
 
-  // 2. Mark current schedule row as paid
+  // 2. Update current schedule row: only mark as 'paid' when remaining balance reaches 0
+  const todayIso = toLocalIsoDate();
+  const nextStatus = isFullSettlement
+    ? "paid"
+    : schedule.due_date < todayIso
+      ? "overdue"
+      : "pending";
+
   const { error: updErr } = await supabase
     .from("payment_schedules")
     .update({
-      status: "paid",
-      paid_amount: Number(input.paidAmount.toFixed(2)),
+      status: nextStatus,
+      paid_amount: isFullSettlement ? totalScheduled : nextPaidAmount,
       paid_date: input.paidDate,
-      paid_at: nowIso,
+      paid_at: isFullSettlement ? nowIso : null,
       payment_method: input.paymentMethod,
       payment_account_details:
         input.paymentAccountDetails?.trim() || schedule.payment_account_details,
-      receipt_document_id: createdReceiptId,
+      receipt_document_id: createdReceiptId ?? schedule.receipt_document_id,
     })
     .eq("id", schedule.id);
 
   if (updErr) throw updErr;
 
-  // 3. Auto-create next recurring entry if applicable
-  if (schedule.is_recurring && schedule.recurrence_interval) {
+  // 3. Auto-create next recurring entry only once the current cycle is fully settled
+  if (isFullSettlement && schedule.is_recurring && schedule.recurrence_interval) {
     nextDueDate = computeNextRecurrenceDate(
       schedule.due_date,
       schedule.recurrence_interval,
@@ -338,5 +377,5 @@ export async function liquidatePaymentSchedule(input: LiquidateScheduleInput): P
     });
   }
 
-  return { receiptNumber, nextDueDate };
+  return { receiptNumber, nextDueDate, isPartial, remainingAfter };
 }

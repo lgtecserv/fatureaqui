@@ -10,6 +10,7 @@ import { computePlanAccess } from "@/lib/plans";
 import { PageTransition } from "@/components/ui/page-transition";
 import { useTranslation } from "react-i18next";
 import { AiAssistantWidget } from "@/components/ai-assistant-widget";
+import { WhatsAppSupportFloatingButton } from "@/components/whatsapp-support-button";
 import { RealtimeNotificationHost } from "@/components/notification-banner";
 import { PushPermissionManager } from "@/components/push-permission-prompt";
 import { useNotifications, useRealtimeNotificationEffects } from "@/hooks/use-notifications";
@@ -365,6 +366,7 @@ function PainelLayout() {
             <Outlet />
           </PageTransition>
 
+          <WhatsAppSupportFloatingButton company={company ?? undefined} />
           <AiAssistantWidget company={company ?? undefined} />
           <RealtimeNotificationHost onMarkRead={(id) => markAsRead.mutate(id)} />
           <PushPermissionManager companyId={company?.id} isAdmin={false} />

@@ -322,3 +322,116 @@
   30% { opacity: 0.08; }
   100% { opacity: 0; }
 }
+
+/* ============================================================
+   Contracts Studio Pro — A4 Tiptap Rich Editor Typography
+   ============================================================ */
+.contract-tiptap-body .ProseMirror {
+  outline: none;
+  min-height: 680px;
+}
+
+.contract-tiptap-body .ProseMirror h1 {
+  font-size: 1.2em;
+  font-weight: 700;
+  text-transform: uppercase;
+  text-align: center;
+  letter-spacing: 0.03em;
+  margin-top: 0.25rem;
+  margin-bottom: 1.15rem;
+  line-height: 1.35;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.contract-tiptap-body .ProseMirror h2 {
+  font-size: 1.02em;
+  font-weight: 700;
+  text-align: left;
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+  line-height: 1.4;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.contract-tiptap-body .ProseMirror h3 {
+  font-size: 0.98em;
+  font-weight: 700;
+  text-align: left;
+  margin-top: 0.8rem;
+  margin-bottom: 0.35rem;
+  line-height: 1.4;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.contract-tiptap-body .ProseMirror p {
+  text-align: justify;
+  text-align-last: left;
+  text-justify: inter-word;
+  margin-top: 0;
+  margin-bottom: 0.65rem;
+}
+
+.contract-tiptap-body .ProseMirror ul {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.contract-tiptap-body .ProseMirror ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.contract-tiptap-body .ProseMirror li {
+  margin-bottom: 0.35rem;
+}
+
+.contract-tiptap-body .ProseMirror li p {
+  margin-bottom: 0.15rem;
+}
+
+.contract-tiptap-body .ProseMirror hr {
+  border: none;
+  border-top: 1px solid #cbd5e1;
+  margin: 0.9rem 0;
+}
+
+.contract-tiptap-body .ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.9rem 0;
+  table-layout: fixed;
+}
+
+.contract-tiptap-body .ProseMirror th,
+.contract-tiptap-body .ProseMirror td {
+  border: 1px solid #cbd5e1;
+  padding: 6px 10px;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.contract-tiptap-body .ProseMirror th {
+  background-color: #f8fafc;
+  font-weight: 700;
+  text-align: left;
+}
+
+.contract-tiptap-body .ProseMirror img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0.75rem auto;
+}
+
+.contract-tiptap-body .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #94a3b8;
+  pointer-events: none;
+  height: 0;
+}

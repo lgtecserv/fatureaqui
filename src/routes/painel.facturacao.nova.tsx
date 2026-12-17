@@ -56,6 +56,10 @@ import {
   computeLinkedReceiptState,
   scaleTotalsForPartialReceipt,
 } from "@/lib/receipt-balance";
+import {
+  DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH,
+  buildDocumentItemDescription,
+} from "@/lib/utils/catalogLimits";
 
 const VALID_DOC_TYPES: DocumentType[] = ["FT", "VD", "RC", "NC", "ND", "CT", "GR"];
 
@@ -984,8 +988,14 @@ function NovaFacturaPage() {
         finalClient = selectedClient;
       }
 
-      if (items.some((i) => !i.description)) {
+      if (items.some((i) => !i.description.trim())) {
         throw new Error("Preencha a descrição de todos os itens");
+      }
+
+      if (items.some((i) => i.description.trim().length > DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH)) {
+        throw new Error(
+          `A descrição de cada item deve ter no máximo ${DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH} caracteres para não desformatar o documento final.`,
+        );
       }
 
       if (isLinkedReceipt && !rcState.isValid) {
@@ -1222,41 +1232,82 @@ function NovaFacturaPage() {
           .maybeSingle();
 
         if (ftDoc?.id) {
-          const { data: openSchedules } = await supabase
+          // Client-side fallback sync (idempotent with SQL trigger in migration 0048)
+          const { data: allLinkedDocs } = await supabase
+            .from("documents")
+            .select("id, type, total, amount_paid, status, date")
+            .eq("company_id", company.id)
+            .eq("reference_invoice", referenceInvoice.trim())
+            .in("type", ["RC", "NC", "ND"])
+            .not("status", "in", "(rascunho,cancelado)");
+
+          const { data: ftFull } = await supabase
+            .from("documents")
+            .select("id, total")
+            .eq("id", ftDoc.id)
+            .maybeSingle();
+
+          let totalRcPaid = 0;
+          let totalNc = 0;
+          let totalNd = 0;
+          for (const ld of allLinkedDocs || []) {
+            if (ld.type === "RC") {
+              totalRcPaid += Number((ld as { amount_paid?: number | null }).amount_paid ?? ld.total) || 0;
+            } else if (ld.type === "NC") {
+              totalNc += Number(ld.total) || 0;
+            } else if (ld.type === "ND") {
+              totalNd += Number(ld.total) || 0;
+            }
+          }
+
+          const netInvoiceTotal = Math.max(0, (Number(ftFull?.total) || 0) + totalNd - totalNc);
+          const isInvoiceFullyPaid =
+            totalRcPaid >= netInvoiceTotal - 0.01 &&
+            (totalRcPaid > 0 || totalNc >= (Number(ftFull?.total) || 0));
+
+          const { data: linkedSchedules } = await supabase
             .from("payment_schedules")
-            .select("id, scheduled_amount, paid_amount, status")
+            .select("id, amount, paid_amount, status, due_date")
             .eq("company_id", company.id)
             .eq("document_id", ftDoc.id)
             .eq("direction", "receivable")
-            .neq("status", "paid")
-            .neq("status", "canceled")
+            .neq("status", "cancelled")
             .order("due_date", { ascending: true })
-            .order("installment_number", { ascending: true });
+            .order("installment_number", { ascending: true })
+            .order("created_at", { ascending: true });
 
-          let budget = rcState.paidNow;
-          for (const sched of openSchedules || []) {
-            if (budget <= 0.005) break;
-            const schedTotal = Number(sched.scheduled_amount) || 0;
-            const alreadyPaid = Number(sched.paid_amount) || 0;
-            const schedOpen = Math.max(0, schedTotal - alreadyPaid);
-            if (schedOpen <= 0.005) continue;
+          const todayIso = toLocalIsoDate();
+          let remainingPaidBudget = Math.round((totalRcPaid + Number.EPSILON) * 100) / 100;
+          for (const sched of linkedSchedules || []) {
+            const schedTotal = Number(sched.amount) || 0;
+            if (schedTotal <= 0) continue;
 
-            const applied = Math.min(budget, schedOpen);
-            const nextPaidAmount = Math.round((alreadyPaid + applied + Number.EPSILON) * 100) / 100;
-            const isSchedPaid = nextPaidAmount + 0.01 >= schedTotal || rcState.isFullSettlement;
+            const applied = isInvoiceFullyPaid
+              ? schedTotal
+              : Math.min(remainingPaidBudget, schedTotal);
+            const nextPaidAmount = Math.round((applied + Number.EPSILON) * 100) / 100;
+            const isSchedPaid = isInvoiceFullyPaid || nextPaidAmount + 0.01 >= schedTotal;
+            const nextStatus = isSchedPaid
+              ? "paid"
+              : sched.due_date < todayIso
+                ? "overdue"
+                : "pending";
 
             await supabase
               .from("payment_schedules")
               .update({
                 paid_amount: isSchedPaid ? schedTotal : nextPaidAmount,
-                status: isSchedPaid ? "paid" : "pending",
-                paid_date: isSchedPaid ? date : null,
+                status: nextStatus,
+                paid_date: nextPaidAmount > 0 ? date : null,
                 paid_at: isSchedPaid ? new Date().toISOString() : null,
-                receipt_document_id: doc.id,
+                receipt_document_id: nextPaidAmount > 0 ? doc.id : null,
               })
               .eq("id", sched.id);
 
-            budget = Math.max(0, budget - applied);
+            remainingPaidBudget = Math.max(
+              0,
+              Math.round((remainingPaidBudget - applied + Number.EPSILON) * 100) / 100,
+            );
           }
         }
       }
@@ -1275,7 +1326,7 @@ function NovaFacturaPage() {
 
       queryClient.invalidateQueries({ queryKey: ["documents"] });
       queryClient.invalidateQueries({ queryKey: ["reference_doc_search"] });
-      queryClient.invalidateQueries({ queryKey: ["payment-schedules"] });
+      queryClient.invalidateQueries({ queryKey: ["payment_schedules"] });
       queryClient.invalidateQueries({ queryKey: ["source_document"] });
       if (editId) {
         queryClient.invalidateQueries({ queryKey: ["editing_document", editId] });
@@ -1309,7 +1360,7 @@ function NovaFacturaPage() {
             ...it,
             variant_id: variant.id,
             type: prod?.type === "servico" ? "servico" : "produto",
-            description: prod?.name + (prod?.description ? ` - ${prod.description}` : ""),
+            description: buildDocumentItemDescription(prod?.name, prod?.description),
             unit: prod?.unit_of_measure || "un",
             unit_price: variant.price?.toString() || "0",
             quantity: prod?.default_quantity?.toString() || "1",
@@ -2033,11 +2084,10 @@ function NovaFacturaPage() {
                                             matched.products?.type === "servico"
                                               ? "servico"
                                               : "produto",
-                                          description:
-                                            matched.products?.name +
-                                            (matched.products?.description
-                                              ? ` - ${matched.products.description}`
-                                              : ""),
+                                          description: buildDocumentItemDescription(
+                                            matched.products?.name,
+                                            matched.products?.description,
+                                          ),
                                           unit: matched.products?.unit_of_measure || "un",
                                           unit_price: matched.price?.toString() || "0",
                                           quantity:
@@ -2078,15 +2128,33 @@ function NovaFacturaPage() {
 
                       {/* Descrição */}
                       <div className="space-y-1">
-                        <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                          Descrição Detalhada no Documento
-                        </label>
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                            Descrição Detalhada no Documento
+                          </label>
+                          <span
+                            className={`text-[10px] font-semibold tabular ${
+                              item.description.length >= DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH
+                                ? "text-amber-600"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {item.description.length}/{DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH}
+                          </span>
+                        </div>
                         <input
                           type="text"
                           disabled={isLockedLinkedInvoiceData}
+                          maxLength={DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH}
                           placeholder={t("invoice_new.service_desc")}
                           value={item.description}
-                          onChange={(e) => updateItem(item.id, "description", e.target.value)}
+                          onChange={(e) =>
+                            updateItem(
+                              item.id,
+                              "description",
+                              e.target.value.slice(0, DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH),
+                            )
+                          }
                           className="h-10 w-full rounded-lg border border-border bg-background px-3 text-xs font-medium focus:border-primary focus:outline-none disabled:opacity-65"
                         />
                       </div>
@@ -2272,11 +2340,10 @@ function NovaFacturaPage() {
                                             matched.products?.type === "servico"
                                               ? "servico"
                                               : "produto",
-                                          description:
-                                            matched.products?.name +
-                                            (matched.products?.description
-                                              ? ` - ${matched.products.description}`
-                                              : ""),
+                                          description: buildDocumentItemDescription(
+                                            matched.products?.name,
+                                            matched.products?.description,
+                                          ),
                                           unit: matched.products?.unit_of_measure || "un",
                                           unit_price: matched.price?.toString() || "0",
                                           quantity:
@@ -2315,14 +2382,32 @@ function NovaFacturaPage() {
                           )}
                         </div>
 
-                        <input
-                          type="text"
-                          disabled={isLockedLinkedInvoiceData}
-                          placeholder={t("invoice_new.service_desc")}
-                          value={item.description}
-                          onChange={(e) => updateItem(item.id, "description", e.target.value)}
-                          className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm font-medium focus:border-primary focus:outline-none disabled:opacity-65"
-                        />
+                        <div className="relative">
+                          <input
+                            type="text"
+                            disabled={isLockedLinkedInvoiceData}
+                            maxLength={DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH}
+                            placeholder={t("invoice_new.service_desc")}
+                            value={item.description}
+                            onChange={(e) =>
+                              updateItem(
+                                item.id,
+                                "description",
+                                e.target.value.slice(0, DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH),
+                              )
+                            }
+                            className="h-9 w-full rounded-lg border border-border bg-background pl-2.5 pr-14 text-sm font-medium focus:border-primary focus:outline-none disabled:opacity-65"
+                          />
+                          <span
+                            className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold tabular ${
+                              item.description.length >= DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH
+                                ? "text-amber-600"
+                                : "text-muted-foreground/75"
+                            }`}
+                          >
+                            {item.description.length}/{DOCUMENT_ITEM_DESCRIPTION_MAX_LENGTH}
+                          </span>
+                        </div>
                       </div>
 
                       {/* Unidade */}

@@ -173,6 +173,9 @@ function AdminConfiguracoesPage() {
                       value={formData.support_phone} 
                       onChange={handleChange} 
                     />
+                    <p className="text-xs text-muted-foreground">
+                      Este número é usado automaticamente nos botões de Suporte WhatsApp do painel e da página de Tickets.
+                    </p>
                   </div>
                 </div>
               </CardContent>

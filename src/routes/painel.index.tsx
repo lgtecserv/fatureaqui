@@ -33,6 +33,8 @@ import {
   formatDatePt,
   getDaysUntilDue,
   getEffectiveScheduleStatus,
+  getScheduleRemainingAmount,
+  isSchedulePartiallyPaid,
 } from "@/lib/payment-schedules";
 import { useTranslation } from "react-i18next";
 import {
@@ -547,6 +549,8 @@ function DashboardPage() {
               {upcomingSchedules.map((sch) => {
                 const eff = getEffectiveScheduleStatus(sch);
                 const diff = getDaysUntilDue(sch.due_date);
+                const remaining = getScheduleRemainingAmount(sch);
+                const isPartial = isSchedulePartiallyPaid(sch);
                 return (
                   <Link
                     key={sch.id}
@@ -564,6 +568,11 @@ function DashboardPage() {
                         >
                           {sch.direction === "receivable" ? "Receber" : "Pagar"}
                         </span>
+                        {isPartial && (
+                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                            Parcial
+                          </span>
+                        )}
                         <span className="text-sm font-bold text-foreground truncate">
                           {sch.counterparty_name}
                         </span>
@@ -578,8 +587,13 @@ function DashboardPage() {
                     </div>
                     <div className="text-right">
                       <div className="text-sm font-extrabold tabular text-foreground">
-                        {MT(sch.amount)}
+                        {MT(remaining > 0 ? remaining : sch.amount)}
                       </div>
+                      {isPartial && (
+                        <div className="text-[10px] font-semibold text-amber-700">
+                          Pago {MT(sch.paid_amount)} de {MT(sch.amount)}
+                        </div>
+                      )}
                       <div
                         className={`text-[11px] font-bold ${
                           eff === "overdue"

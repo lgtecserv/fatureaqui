@@ -9,6 +9,11 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { pt, enUS } from "date-fns/locale";
 import { useTranslation } from "react-i18next";
+import {
+  WhatsAppSupportCard,
+  WhatsAppSupportInlineButton,
+} from "@/components/whatsapp-support-button";
+import type { Company } from "@/types";
 
 export const Route = createFileRoute("/painel/suporte")({
   component: PainelSuportePage,
@@ -46,6 +51,20 @@ function PainelSuportePage() {
       chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
     }
   }, [activeTicket]);
+
+  const { data: company } = useQuery({
+    queryKey: ["company", user?.id],
+    queryFn: async () => {
+      if (!user) return null;
+      const { data } = await supabase
+        .from("companies")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      return data as Company | null;
+    },
+    enabled: !!user,
+  });
 
   const { data: tickets, isLoading: loadingTickets } = useQuery({
     queryKey: ["my-tickets", user?.id],
@@ -157,18 +176,35 @@ function PainelSuportePage() {
 
   return (
     <>
-      <Topbar title={t("support.title")} subtitle={t("support.subtitle")} />
+      <Topbar
+        title={t("support.title")}
+        subtitle={t("support.subtitle")}
+        actions={
+          <WhatsAppSupportInlineButton
+            company={company}
+            ticketSubject={activeTicket?.subject || newSubject || null}
+            label="Suporte WhatsApp"
+          />
+        }
+      />
 
-      <div className="mx-auto w-full max-w-5xl p-4 sm:p-6 h-[calc(100vh-80px)] flex flex-col">
+      <div className="mx-auto w-full max-w-5xl p-4 sm:p-6 min-h-[calc(100vh-80px)] flex flex-col">
         {/* CREATE TICKET VIEW */}
         {isCreating ? (
           <div className="rounded-2xl border border-border bg-card p-6 shadow-soft flex-1 overflow-y-auto">
-            <button 
-              onClick={() => setIsCreating(false)} 
-              className="mb-6 flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-slate-900 transition-colors"
-            >
-              <ArrowLeft className="h-4 w-4" /> {t("support.back")}
-            </button>
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+              <button 
+                onClick={() => setIsCreating(false)} 
+                className="flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-slate-900 transition-colors"
+              >
+                <ArrowLeft className="h-4 w-4" /> {t("support.back")}
+              </button>
+              <WhatsAppSupportInlineButton
+                company={company}
+                ticketSubject={newSubject || null}
+                label="Resolver pelo WhatsApp"
+              />
+            </div>
             <h2 className="text-xl font-bold text-slate-900 mb-6">{t("support.new_ticket_title")}</h2>
             
             <div className="space-y-4 max-w-2xl">
@@ -227,6 +263,11 @@ function PainelSuportePage() {
                   </div>
                 </div>
               </div>
+              <WhatsAppSupportInlineButton
+                company={company}
+                ticketSubject={activeTicket.subject}
+                label="Continuar no WhatsApp"
+              />
             </div>
 
             <div 
@@ -281,6 +322,8 @@ function PainelSuportePage() {
         ) : (
           /* TICKETS LIST VIEW */
           <div className="flex-1 flex flex-col">
+            <WhatsAppSupportCard company={company} />
+
             <div className="mb-6 flex items-center justify-between">
               <h2 className="text-lg font-bold text-slate-900">{t("support.my_requests")}</h2>
               <button 
