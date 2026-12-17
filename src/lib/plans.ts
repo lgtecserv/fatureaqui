@@ -2,8 +2,9 @@
 // FatureAqui — Centralized Dual-Plan Logic, Modules & Guards
 // ============================================================
 
-export type PlanTier = "free" | "pro" | "business";
-export type BusinessModuleKey = "hr" | "contracts_ai" | "finance" | (string & {});
+export type PlanTier = "free" | "pro" | "business" | "enterprise";
+export type PaidPlanTier = "pro" | "business" | "enterprise";
+export type BusinessModuleKey = "hr" | "contracts_ai" | "finance" | "stock_warehouses" | (string & {});
 
 export interface BusinessModuleMeta {
   key: BusinessModuleKey;
@@ -34,6 +35,7 @@ export const BUSINESS_MODULE_CATALOG: BusinessModuleMeta[] = [
 
 export const DEFAULT_PRO_PRICE = 599;
 export const DEFAULT_BUSINESS_PRICE = 1500;
+export const DEFAULT_ENTERPRISE_PRICE = 5000;
 export const DEFAULT_TRIAL_DAYS = 7;
 
 export const DEFAULT_PRO_FEATURES: string[] = [
@@ -56,18 +58,32 @@ export const DEFAULT_BUSINESS_FEATURES: string[] = [
   "Suporte VIP e futuras funções empresariais",
 ];
 
+export const DEFAULT_ENTERPRISE_FEATURES: string[] = [
+  "Tudo incluído nos Planos Pro e Business",
+  "Gestão completa de múltiplos armazéns",
+  "Controlo profissional de stock de produtos em tempo real",
+  "Abate automático de stock ao emitir Faturas (FT) e Vendas (VD)",
+  "Reposição automática ao anular faturas ou emitir Notas de Crédito",
+  "Transferências atómicas entre armazéns e alertas de stock mínimo",
+  "Histórico auditável (Kardex) de entradas, saídas e ajustes",
+];
+
 export interface SystemSettings {
   id: string;
   pro_price: number;
   business_price: number;
+  enterprise_price?: number | null;
   free_plan_name?: string | null;
   free_plan_description?: string | null;
   pro_plan_name?: string | null;
   pro_plan_description?: string | null;
   business_plan_name?: string | null;
   business_plan_description?: string | null;
+  enterprise_plan_name?: string | null;
+  enterprise_plan_description?: string | null;
   pro_plan_features?: string[] | null;
   business_plan_features?: string[] | null;
+  enterprise_plan_features?: string[] | null;
   business_modules?: string[] | null;
   mpesa_number?: string | null;
   mpesa_name?: string | null;
@@ -99,6 +115,7 @@ export interface CompanySubscription {
   notes?: string | null;
   legacy_full_access_until?: string | null;
   has_ever_activated_business?: boolean | null;
+  has_ever_activated_enterprise?: boolean | null;
   requested_plan_type?: string | null;
   pending_receipt_url?: string | null;
   pending_notes?: string | null;
@@ -116,29 +133,36 @@ export interface CompanyLike {
 }
 
 export interface PlanAccessSummary {
-  effectivePlan: "business" | "pro" | "trial" | "free_expired";
-  activePaidPlan: "pro" | "business" | null;
+  effectivePlan: "enterprise" | "business" | "pro" | "trial" | "free_expired";
+  activePaidPlan: PaidPlanTier | null;
   rawPlanType: PlanTier;
   isSubActive: boolean;
   isTrialActive: boolean;
   isExpired: boolean;
-  /** True for active Pro, active Business, or active 7-day Trial */
+  /** True for active Pro, active Business, active Enterprise, or active Trial */
   isProOrHigher: boolean;
-  /** True ONLY for active Business OR active legacy Pro within its initial paid cycle */
+  /** True for active Business, active Enterprise, OR active legacy Pro within its initial paid cycle */
   hasBusinessAccess: boolean;
+  /** True ONLY for active Enterprise (5.000 MT/mês) — unlocks Multi-Warehouse & Stock Management */
+  hasEnterpriseAccess: boolean;
   /** True when active Pro still enjoys grandfathered full access until legacy_full_access_until */
   isLegacyProCycle: boolean;
   legacyAccessUntil: Date | null;
-  /** True when account is currently/previously activated on Business (blocks Pro downgrade!) */
+  /** True when account is currently/previously activated on Business or Enterprise */
   isOnBusinessPlan: boolean;
+  /** True when account is currently/previously activated on Enterprise */
+  isOnEnterprisePlan: boolean;
   canSelectProPlan: boolean;
+  canSelectBusinessPlan: boolean;
   canUpgradeToBusiness: boolean;
+  canUpgradeToEnterprise: boolean;
   canRenewCurrentPlan: boolean;
   hasPendingRequest: boolean;
-  pendingTargetPlan: "pro" | "business" | null;
+  pendingTargetPlan: PaidPlanTier | null;
   trialDays: number;
   proPrice: number;
   businessPrice: number;
+  enterprisePrice: number;
   freeDocsLimit: number;
   daysLeft: number;
   expirationDate: Date | null;
@@ -148,6 +172,7 @@ export interface PlanAccessSummary {
 
 export function normalizePlanTier(planType?: string | null): PlanTier {
   const clean = String(planType || "free").trim().toLowerCase();
+  if (clean === "enterprise") return "enterprise";
   if (clean === "business") return "business";
   if (clean === "pro") return "pro";
   return "free";
@@ -194,7 +219,7 @@ export function isActiveSubscriptionRecord(
   const status = String(subscription.status || "").trim().toLowerCase();
   if (status !== "ativo" && status !== "active") return false;
   const tier = normalizePlanTier(subscription.plan_type);
-  if (tier !== "pro" && tier !== "business") return false;
+  if (tier !== "pro" && tier !== "business" && tier !== "enterprise") return false;
   if (!subscription.valid_until) return false;
   const validUntil = new Date(subscription.valid_until);
   return !Number.isNaN(validUntil.getTime()) && now <= validUntil;
@@ -221,6 +246,10 @@ export function computePlanAccess(
     Number(settings?.business_price) > 0
       ? Number(settings?.business_price)
       : DEFAULT_BUSINESS_PRICE;
+  const enterprisePrice =
+    Number(settings?.enterprise_price) > 0
+      ? Number(settings?.enterprise_price)
+      : DEFAULT_ENTERPRISE_PRICE;
   const freeDocsLimit =
     typeof settings?.free_plan_docs_limit === "number" &&
     Number.isFinite(settings.free_plan_docs_limit)
@@ -235,10 +264,12 @@ export function computePlanAccess(
   const rawPlanType = normalizePlanTier(subscription?.plan_type);
   const validUntil = subscription?.valid_until ? new Date(subscription.valid_until) : null;
   const isSubActive = isActiveSubscriptionRecord(subscription, now);
-  const activePaidPlan: "pro" | "business" | null = isSubActive
-    ? rawPlanType === "business"
-      ? "business"
-      : "pro"
+  const activePaidPlan: PaidPlanTier | null = isSubActive
+    ? rawPlanType === "enterprise"
+      ? "enterprise"
+      : rawPlanType === "business"
+        ? "business"
+        : "pro"
     : null;
 
   const legacyDate = subscription?.legacy_full_access_until
@@ -270,22 +301,33 @@ export function computePlanAccess(
   const isExpired = !isSubActive && !isTrialActive;
   const isProOrHigher = isSubActive || isTrialActive;
 
-  // Trial users do NOT get Business features (protects AI & HR per A1 rule);
-  // Existing Pro keeps full access ONLY during their current paid cycle (A3 rule).
-  const hasBusinessAccess = activePaidPlan === "business" || isLegacyProCycle;
+  // Enterprise inherits full Business + Pro access plus exclusive Multi-Warehouse & Stock Engine.
+  const hasEnterpriseAccess = activePaidPlan === "enterprise";
+  const hasBusinessAccess =
+    activePaidPlan === "enterprise" || activePaidPlan === "business" || isLegacyProCycle;
 
-  // Strict anti-downgrade security margin (A2 rule): once Business was activated,
-  // company account cannot downgrade back to Pro (active OR expired).
+  const isOnEnterprisePlan = Boolean(
+    activePaidPlan === "enterprise" ||
+      subscription?.has_ever_activated_enterprise === true ||
+      (rawPlanType === "enterprise" &&
+        (String(subscription?.status || "").toLowerCase() === "ativo" ||
+          String(subscription?.status || "").toLowerCase() === "active")),
+  );
+
   const isOnBusinessPlan = Boolean(
-    activePaidPlan === "business" ||
+    isOnEnterprisePlan ||
+      activePaidPlan === "business" ||
       subscription?.has_ever_activated_business === true ||
       (rawPlanType === "business" &&
         (String(subscription?.status || "").toLowerCase() === "ativo" ||
           String(subscription?.status || "").toLowerCase() === "active")),
   );
 
-  const canSelectProPlan = !isOnBusinessPlan;
-  const canUpgradeToBusiness = activePaidPlan !== "business";
+  const canSelectProPlan = !isOnBusinessPlan && !isOnEnterprisePlan;
+  const canSelectBusinessPlan = !isOnEnterprisePlan;
+  const canUpgradeToBusiness =
+    activePaidPlan !== "business" && activePaidPlan !== "enterprise" && !isOnEnterprisePlan;
+  const canUpgradeToEnterprise = activePaidPlan !== "enterprise";
 
   const statusLower = String(subscription?.status || "").trim().toLowerCase();
   const reqPlan = subscription?.requested_plan_type
@@ -295,14 +337,20 @@ export function computePlanAccess(
     statusLower === "pendente" ||
       statusLower === "pending" ||
       reqPlan === "pro" ||
-      reqPlan === "business",
+      reqPlan === "business" ||
+      reqPlan === "enterprise",
   );
 
-  let pendingTargetPlan: "pro" | "business" | null = null;
-  if (reqPlan === "business" || reqPlan === "pro") {
+  let pendingTargetPlan: PaidPlanTier | null = null;
+  if (reqPlan === "enterprise" || reqPlan === "business" || reqPlan === "pro") {
     pendingTargetPlan = reqPlan;
   } else if (statusLower === "pendente" || statusLower === "pending") {
-    pendingTargetPlan = rawPlanType === "business" ? "business" : "pro";
+    pendingTargetPlan =
+      rawPlanType === "enterprise"
+        ? "enterprise"
+        : rawPlanType === "business"
+          ? "business"
+          : "pro";
   }
 
   const expirationDate = isSubActive ? validUntil : trialExpiration;
@@ -312,13 +360,15 @@ export function computePlanAccess(
   const canRenewCurrentPlan = isSubActive && daysLeft <= 5;
 
   const effectivePlan: PlanAccessSummary["effectivePlan"] =
-    activePaidPlan === "business"
-      ? "business"
-      : activePaidPlan === "pro"
-        ? "pro"
-        : isTrialActive
-          ? "trial"
-          : "free_expired";
+    activePaidPlan === "enterprise"
+      ? "enterprise"
+      : activePaidPlan === "business"
+        ? "business"
+        : activePaidPlan === "pro"
+          ? "pro"
+          : isTrialActive
+            ? "trial"
+            : "free_expired";
 
   return {
     effectivePlan,
@@ -329,24 +379,29 @@ export function computePlanAccess(
     isExpired,
     isProOrHigher,
     hasBusinessAccess,
+    hasEnterpriseAccess,
     isLegacyProCycle,
     legacyAccessUntil: isLegacyProCycle ? legacyDate : null,
     isOnBusinessPlan,
+    isOnEnterprisePlan,
     canSelectProPlan,
+    canSelectBusinessPlan,
     canUpgradeToBusiness,
+    canUpgradeToEnterprise,
     canRenewCurrentPlan,
     hasPendingRequest,
     pendingTargetPlan,
     trialDays,
     proPrice,
     businessPrice,
+    enterprisePrice,
     freeDocsLimit,
     daysLeft,
     expirationDate,
     businessModules,
     hasBusinessModule: (moduleKey: BusinessModuleKey) => {
+      if (moduleKey === "stock_warehouses") return hasEnterpriseAccess;
       if (hasBusinessAccess && businessModules.includes(moduleKey)) return true;
-      // If a future admin removes a module from Business-exclusive list, fall back to active tier
       if (hasBusinessAccess) return true;
       return false;
     },

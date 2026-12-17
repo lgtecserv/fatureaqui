@@ -51,7 +51,7 @@ interface SidebarNavItem {
   url: string;
   icon: LucideIcon;
   isBeta?: boolean;
-  requiresPlan?: "pro" | "business";
+  requiresPlan?: "pro" | "business" | "enterprise";
 }
 
 const mainItems: SidebarNavItem[] = [
@@ -93,6 +93,13 @@ const mainItems: SidebarNavItem[] = [
     title: "Artigos & Serviços",
     url: "/painel/produtos",
     icon: Package,
+  },
+  {
+    translationKey: "sidebar.stock_warehouses",
+    title: "Stock & Armazéns",
+    url: "/painel/stock",
+    icon: Warehouse,
+    requiresPlan: "enterprise",
   },
   {
     translationKey: "sidebar.contracts",
@@ -212,6 +219,7 @@ export function AppSidebar() {
     activePaidPlan,
     isProOrHigher,
     hasBusinessAccess,
+    hasEnterpriseAccess,
     isExpired,
     hasPendingRequest,
     daysLeft,
@@ -270,6 +278,7 @@ export function AppSidebar() {
     exact || path === "/painel" ? currentPath === path : currentPath.startsWith(path);
 
   const isLockedItem = (item: SidebarNavItem) => {
+    if (item.requiresPlan === "enterprise") return !hasEnterpriseAccess;
     if (item.requiresPlan === "business") return !hasBusinessAccess;
     if (item.requiresPlan === "pro") return !isProOrHigher;
     return false;
@@ -457,6 +466,10 @@ export function AppSidebar() {
                 <span className="font-semibold text-primary">Perfil RH Exclusivo</span>
               ) : isFinanceOnlyAccount ? (
                 <span className="font-semibold text-primary">Perfil Finanças Exclusivo</span>
+              ) : activePaidPlan === "enterprise" ? (
+                <span className="font-semibold text-indigo-700">
+                  Plano Enterprise ({daysLeft}d)
+                </span>
               ) : activePaidPlan === "business" ? (
                 <span className="font-semibold text-amber-700">
                   {t("sidebar.business_plan", { days: daysLeft })}

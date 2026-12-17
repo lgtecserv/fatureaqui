@@ -76,6 +76,7 @@ export function WhatsAppSupportFloatingButton({
           target="_blank"
           rel="noopener noreferrer"
           draggable={false}
+          onDragStart={(e) => e.preventDefault()}
           aria-label="Suporte pelo WhatsApp (arraste para mover)"
           title="Clique para falar no WhatsApp ou arraste para mover"
           className={`group relative flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#25D366] via-[#20BD5A] to-[#128C7E] text-white w-12 h-12 sm:w-auto sm:h-auto sm:pl-2.5 sm:pr-4 sm:py-2.5 shadow-xl shadow-[#25D366]/30 transition-shadow duration-200 border border-white/25 ${

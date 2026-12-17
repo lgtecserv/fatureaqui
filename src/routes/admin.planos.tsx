@@ -26,6 +26,8 @@ import {
   BUSINESS_MODULE_CATALOG,
   DEFAULT_BUSINESS_FEATURES,
   DEFAULT_BUSINESS_PRICE,
+  DEFAULT_ENTERPRISE_FEATURES,
+  DEFAULT_ENTERPRISE_PRICE,
   DEFAULT_PRO_FEATURES,
   DEFAULT_PRO_PRICE,
   DEFAULT_TRIAL_DAYS,
@@ -39,6 +41,7 @@ export const Route = createFileRoute("/admin/planos")({
 interface AdminPlansFormState {
   pro_price: number;
   business_price: number;
+  enterprise_price: number;
   trial_days: number;
   free_plan_docs_limit: number;
   free_plan_name: string;
@@ -49,6 +52,9 @@ interface AdminPlansFormState {
   business_plan_name: string;
   business_plan_description: string;
   business_plan_features: string[];
+  enterprise_plan_name: string;
+  enterprise_plan_description: string;
+  enterprise_plan_features: string[];
   business_modules: string[];
   mpesa_number: string;
   mpesa_name: string;
@@ -68,6 +74,7 @@ function AdminPlanosPage() {
   const [formData, setFormData] = useState<AdminPlansFormState>({
     pro_price: DEFAULT_PRO_PRICE,
     business_price: DEFAULT_BUSINESS_PRICE,
+    enterprise_price: DEFAULT_ENTERPRISE_PRICE,
     trial_days: DEFAULT_TRIAL_DAYS,
     free_plan_docs_limit: 5,
     free_plan_name: "Teste Grátis",
@@ -75,12 +82,16 @@ function AdminPlanosPage() {
       "Experimente a faturação certificada pela AT e a gestão essencial do seu negócio.",
     pro_plan_name: "Plano Pro",
     pro_plan_description:
-      "Faturação ilimitada, controlo de stock, agenda de cobranças e API para empresas em crescimento.",
+      "Faturação ilimitada, agenda de cobranças e API para empresas em crescimento.",
     pro_plan_features: DEFAULT_PRO_FEATURES,
     business_plan_name: "Plano Business",
     business_plan_description:
-      "Gestão empresarial completa com Recursos Humanos, Contratos Jurídicos (IA) e recursos exclusivos.",
+      "Gestão empresarial completa com Recursos Humanos, Finanças e Contratos Jurídicos (IA).",
     business_plan_features: DEFAULT_BUSINESS_FEATURES,
+    enterprise_plan_name: "Plano Enterprise",
+    enterprise_plan_description:
+      "Gestão total: tudo do Business + Controlo Profissional de Stock, Multi-Armazém e Abate Automático na Faturação.",
+    enterprise_plan_features: DEFAULT_ENTERPRISE_FEATURES,
     business_modules: ["hr", "contracts_ai", "finance"],
     mpesa_number: "",
     mpesa_name: "",
@@ -96,6 +107,7 @@ function AdminPlanosPage() {
     setFormData({
       pro_price: Number(settings.pro_price) || DEFAULT_PRO_PRICE,
       business_price: Number(settings.business_price) || DEFAULT_BUSINESS_PRICE,
+      enterprise_price: Number(settings.enterprise_price) || DEFAULT_ENTERPRISE_PRICE,
       trial_days:
         typeof settings.trial_days === "number" ? settings.trial_days : DEFAULT_TRIAL_DAYS,
       free_plan_docs_limit:
@@ -107,15 +119,23 @@ function AdminPlanosPage() {
       pro_plan_name: settings.pro_plan_name || "Plano Pro",
       pro_plan_description:
         settings.pro_plan_description ||
-        "Faturação ilimitada, controlo de stock, agenda de cobranças e API para empresas em crescimento.",
+        "Faturação ilimitada, agenda de cobranças e API para empresas em crescimento.",
       pro_plan_features: normalizeFeatureList(settings.pro_plan_features, DEFAULT_PRO_FEATURES),
       business_plan_name: settings.business_plan_name || "Plano Business",
       business_plan_description:
         settings.business_plan_description ||
-        "Gestão empresarial completa com Recursos Humanos, Contratos Jurídicos (IA) e recursos exclusivos.",
+        "Gestão empresarial completa com Recursos Humanos, Finanças e Contratos Jurídicos (IA).",
       business_plan_features: normalizeFeatureList(
         settings.business_plan_features,
         DEFAULT_BUSINESS_FEATURES,
+      ),
+      enterprise_plan_name: settings.enterprise_plan_name || "Plano Enterprise",
+      enterprise_plan_description:
+        settings.enterprise_plan_description ||
+        "Gestão total: tudo do Business + Controlo Profissional de Stock, Multi-Armazém e Abate Automático na Faturação.",
+      enterprise_plan_features: normalizeFeatureList(
+        settings.enterprise_plan_features,
+        DEFAULT_ENTERPRISE_FEATURES,
       ),
       business_modules: normalizeFeatureList(settings.business_modules, [
         "hr",
@@ -137,6 +157,7 @@ function AdminPlanosPage() {
       const payload = {
         pro_price: data.pro_price,
         business_price: data.business_price,
+        enterprise_price: data.enterprise_price,
         trial_days: Math.max(0, Math.floor(data.trial_days)),
         free_plan_docs_limit: Math.max(0, Math.floor(data.free_plan_docs_limit)),
         free_plan_name: data.free_plan_name.trim() || "Teste Grátis",
@@ -147,6 +168,9 @@ function AdminPlanosPage() {
         business_plan_name: data.business_plan_name.trim() || "Plano Business",
         business_plan_description: data.business_plan_description.trim(),
         business_plan_features: data.business_plan_features.map((s) => s.trim()).filter(Boolean),
+        enterprise_plan_name: data.enterprise_plan_name.trim() || "Plano Enterprise",
+        enterprise_plan_description: data.enterprise_plan_description.trim(),
+        enterprise_plan_features: data.enterprise_plan_features.map((s) => s.trim()).filter(Boolean),
         business_modules: data.business_modules,
         mpesa_number: data.mpesa_number,
         mpesa_name: data.mpesa_name,
@@ -206,7 +230,7 @@ function AdminPlanosPage() {
     },
   });
 
-  const handleNumberChange = (field: "pro_price" | "business_price" | "trial_days" | "free_plan_docs_limit", val: string) => {
+  const handleNumberChange = (field: "pro_price" | "business_price" | "enterprise_price" | "trial_days" | "free_plan_docs_limit", val: string) => {
     const parsed = parseFloat(val);
     setFormData((prev) => ({
       ...prev,
@@ -215,7 +239,7 @@ function AdminPlanosPage() {
   };
 
   const handleFeatureChange = (
-    listKey: "pro_plan_features" | "business_plan_features",
+    listKey: "pro_plan_features" | "business_plan_features" | "enterprise_plan_features",
     idx: number,
     value: string,
   ) => {
@@ -226,7 +250,7 @@ function AdminPlanosPage() {
     });
   };
 
-  const handleAddFeature = (listKey: "pro_plan_features" | "business_plan_features") => {
+  const handleAddFeature = (listKey: "pro_plan_features" | "business_plan_features" | "enterprise_plan_features") => {
     setFormData((prev) => ({
       ...prev,
       [listKey]: [...prev[listKey], "Nova funcionalidade incluída"],
@@ -554,6 +578,101 @@ function AdminPlanosPage() {
               </div>
             </CardContent>
           </Card>
+
+          {/* Plano Enterprise (5.000 MT/mês — Stock & Multi-Armazém) */}
+          <Card className="border-indigo-400/60 bg-indigo-50/20 shadow-sm lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-lg text-indigo-900">
+                <Building2 className="h-5 w-5 text-indigo-600" />
+                Plano Enterprise (5.000 MT — Stock & Multi-Armazém)
+              </CardTitle>
+              <CardDescription>
+                Inclui tudo do Business + Gestão Profissional de Stock, Múltiplos Armazéns, Transferências e Abate Automático na Faturação.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid gap-2">
+                  <Label htmlFor="enterprise_plan_name">Nome do Plano</Label>
+                  <Input
+                    id="enterprise_plan_name"
+                    value={formData.enterprise_plan_name}
+                    onChange={(e) =>
+                      setFormData((p) => ({ ...p, enterprise_plan_name: e.target.value }))
+                    }
+                    required
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="enterprise_price">Preço Mensal (MT)</Label>
+                  <Input
+                    id="enterprise_price"
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    value={formData.enterprise_price}
+                    onChange={(e) => handleNumberChange("enterprise_price", e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="enterprise_plan_description">Descrição</Label>
+                <textarea
+                  id="enterprise_plan_description"
+                  rows={2}
+                  value={formData.enterprise_plan_description}
+                  onChange={(e) =>
+                    setFormData((p) => ({ ...p, enterprise_plan_description: e.target.value }))
+                  }
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                />
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Funcionalidades Visíveis do Plano Enterprise</Label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleAddFeature("enterprise_plan_features")}
+                    className="h-7 gap-1 text-xs"
+                  >
+                    <Plus className="h-3 w-3" /> Adicionar
+                  </Button>
+                </div>
+                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                  {formData.enterprise_plan_features.map((feat, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <Input
+                        value={feat}
+                        onChange={(e) =>
+                          handleFeatureChange("enterprise_plan_features", idx, e.target.value)
+                        }
+                        className="h-8 text-xs"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-slate-400 hover:text-red-600 shrink-0"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            enterprise_plan_features: prev.enterprise_plan_features.filter(
+                              (_, i) => i !== idx,
+                            ),
+                          }))
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
         </div>
 
         {/* Payment Receiving Accounts */}
@@ -653,6 +772,101 @@ function AdminPlanosPage() {
                   value={formData.bank_nib}
                   onChange={(e) => setFormData((p) => ({ ...p, bank_nib: e.target.value }))}
                 />
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Plano Enterprise (5.000 MT/mês — Stock & Multi-Armazém) */}
+          <Card className="border-indigo-400/60 bg-indigo-50/20 shadow-sm lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-lg text-indigo-900">
+                <Building2 className="h-5 w-5 text-indigo-600" />
+                Plano Enterprise (5.000 MT — Stock & Multi-Armazém)
+              </CardTitle>
+              <CardDescription>
+                Inclui tudo do Business + Gestão Profissional de Stock, Múltiplos Armazéns, Transferências e Abate Automático na Faturação.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid gap-2">
+                  <Label htmlFor="enterprise_plan_name">Nome do Plano</Label>
+                  <Input
+                    id="enterprise_plan_name"
+                    value={formData.enterprise_plan_name}
+                    onChange={(e) =>
+                      setFormData((p) => ({ ...p, enterprise_plan_name: e.target.value }))
+                    }
+                    required
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="enterprise_price">Preço Mensal (MT)</Label>
+                  <Input
+                    id="enterprise_price"
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    value={formData.enterprise_price}
+                    onChange={(e) => handleNumberChange("enterprise_price", e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="enterprise_plan_description">Descrição</Label>
+                <textarea
+                  id="enterprise_plan_description"
+                  rows={2}
+                  value={formData.enterprise_plan_description}
+                  onChange={(e) =>
+                    setFormData((p) => ({ ...p, enterprise_plan_description: e.target.value }))
+                  }
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                />
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Funcionalidades Visíveis do Plano Enterprise</Label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleAddFeature("enterprise_plan_features")}
+                    className="h-7 gap-1 text-xs"
+                  >
+                    <Plus className="h-3 w-3" /> Adicionar
+                  </Button>
+                </div>
+                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                  {formData.enterprise_plan_features.map((feat, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <Input
+                        value={feat}
+                        onChange={(e) =>
+                          handleFeatureChange("enterprise_plan_features", idx, e.target.value)
+                        }
+                        className="h-8 text-xs"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-slate-400 hover:text-red-600 shrink-0"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            enterprise_plan_features: prev.enterprise_plan_features.filter(
+                              (_, i) => i !== idx,
+                            ),
+                          }))
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
               </div>
             </CardContent>
           </Card>

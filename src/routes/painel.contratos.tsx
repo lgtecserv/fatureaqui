@@ -23,7 +23,9 @@ import {
   FolderOpen,
   Scale,
   Bot,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   ZoomIn,
   ZoomOut,
   FileCheck2,
@@ -218,6 +220,7 @@ function ContratosPage() {
   const [rightTab, setRightTab] = useState<"data" | "ai">("data");
   const [mobilePanel, setMobilePanel] = useState<"left" | "center" | "right">("center");
   const [isFocusMode, setIsFocusMode] = useState(false);
+  const [isHeaderMenuCollapsed, setIsHeaderMenuCollapsed] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isVersionsOpen, setIsVersionsOpen] = useState(false);
   const [isExportPreviewOpen, setIsExportPreviewOpen] = useState(false);
@@ -1066,15 +1069,67 @@ function ContratosPage() {
 
   return (
     <div className="flex flex-col h-screen bg-background overflow-hidden">
-      {/* Compact Topbar */}
-      {!isFocusMode && (
+      {/* Compact Topbar (hidden in focus mode or when studio top menu is collapsed) */}
+      {!isFocusMode && !isHeaderMenuCollapsed && (
         <Topbar
           title="Contratos & Acordos (IA)"
           subtitle="Estúdio A4 Profissional · Edição Direta · Legislação Moçambicana"
         />
       )}
 
-      {/* Studio Toolbar (DesignPaypa inspired clean top bar) */}
+      {/* Collapsible Studio Toolbar */}
+      {isHeaderMenuCollapsed ? (
+        <div className="shrink-0 border-b border-border bg-card px-3 py-1.5 flex items-center justify-between gap-2 shadow-2xs z-10">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="truncate text-xs font-bold text-foreground">{title}</span>
+            <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+              {autoSaveStatus === "saving" ? "A guardar..." : lastSavedAt ? `Guardado ${lastSavedAt}` : "Guardado"}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-0.5 rounded-lg border border-border bg-background px-1 py-0.5">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(MIN_CONTRACT_ZOOM, Number((z - 0.08).toFixed(2))))}
+                className="grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-muted"
+              >
+                <ZoomOut className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(DEFAULT_CONTRACT_ZOOM)}
+                className="min-w-[34px] text-center text-[11px] font-bold tabular"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(MAX_CONTRACT_ZOOM, Number((z + 0.08).toFixed(2))))}
+                className="grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-muted"
+              >
+                <ZoomIn className="h-3 w-3" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={isExportingPdf}
+              className="inline-flex h-7 items-center gap-1 rounded-lg bg-primary px-2.5 text-[11px] font-bold text-primary-foreground"
+            >
+              <Download className="h-3 w-3" /> PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsHeaderMenuCollapsed(false)}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-[11px] font-semibold text-foreground hover:bg-muted transition"
+              title="Expandir menu superior"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+              <span>Mostrar menu</span>
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="shrink-0 border-b border-border bg-card px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs z-10">
         {/* Left: Saved Contracts + New + Inline Editable Title + AutoSave status */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -1338,8 +1393,19 @@ function ContratosPage() {
               <span className="hidden xl:inline">Finalizar</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setIsHeaderMenuCollapsed(true)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2 text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition"
+            title="Recolher menu superior para ambiente mais limpo"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+            <span className="hidden 2xl:inline">Recolher</span>
+          </button>
         </div>
       </div>
+      )}
 
       {/* Saved Contracts Drawer */}
       {isHistoryOpen && (

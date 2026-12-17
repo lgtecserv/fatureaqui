@@ -88,7 +88,7 @@ export const Route = createFileRoute("/painel/facturacao/nova")({
 function NovaFacturaPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const { isPro } = useProPlan();
+  const { isPro, hasEnterpriseAccess } = useProPlan();
   const search = Route.useSearch();
   const editId = search?.editId;
   const isEditing = Boolean(editId);
@@ -116,6 +116,7 @@ function NovaFacturaPage() {
   // Core Document State
   const [docType, setDocType] = useState<DocumentType>(search?.type || "FT");
   const [clientId, setClientId] = useState<string>("");
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>("");
   const [date, setDate] = useState(toLocalIsoDate());
   const [observations, setObservations] = useState("");
 
@@ -236,6 +237,55 @@ function NovaFacturaPage() {
     },
     enabled: !!company,
   });
+
+  // Enterprise Stock & Warehouses: fetch active warehouses and live balances
+  const isStockEligibleDoc =
+    hasEnterpriseAccess && (docType === "FT" || docType === "VD" || docType === "GR");
+
+  const { data: activeWarehouses = [] } = useQuery({
+    queryKey: ["warehouses_active", company?.id],
+    queryFn: async () => {
+      if (!company?.id) return [];
+      const { data } = await supabase
+        .from("warehouses")
+        .select("id, name, is_default")
+        .eq("company_id", company.id)
+        .eq("is_active", true)
+        .order("is_default", { ascending: false })
+        .order("name", { ascending: true });
+      return (data || []) as Array<{ id: string; name: string; is_default: boolean }>;
+    },
+    enabled: !!company?.id && hasEnterpriseAccess,
+  });
+
+  useEffect(() => {
+    if (!selectedWarehouseId && activeWarehouses.length > 0) {
+      const def = activeWarehouses.find((w) => w.is_default) || activeWarehouses[0];
+      setSelectedWarehouseId(def.id);
+    }
+  }, [activeWarehouses, selectedWarehouseId]);
+
+  const { data: warehouseStockRows = [] } = useQuery({
+    queryKey: ["stock_inventory", company?.id, selectedWarehouseId],
+    queryFn: async () => {
+      if (!company?.id || !selectedWarehouseId) return [];
+      const { data } = await supabase
+        .from("stock_inventory")
+        .select("variant_id, quantity")
+        .eq("company_id", company.id)
+        .eq("warehouse_id", selectedWarehouseId);
+      return (data || []) as Array<{ variant_id: string; quantity: number }>;
+    },
+    enabled: !!company?.id && !!selectedWarehouseId && isStockEligibleDoc,
+  });
+
+  const warehouseStockByVariant = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of warehouseStockRows) {
+      map.set(row.variant_id, (map.get(row.variant_id) || 0) + (Number(row.quantity) || 0));
+    }
+    return map;
+  }, [warehouseStockRows]);
 
   // Fetch document if in edit mode
   const { data: editingDoc } = useQuery({
@@ -1002,6 +1052,36 @@ function NovaFacturaPage() {
         throw new Error(rcState.errorReason || "Valor de pagamento inválido para este recibo.");
       }
 
+      // Enterprise Stock Validation (applies strictly to Products, never Services)
+      if (targetStatus === "emitido" && isStockEligibleDoc && selectedWarehouseId) {
+        const insufficientList: string[] = [];
+        for (const it of items) {
+          if (it.type !== "produto" || !it.variant_id || it.variant_id === "custom") continue;
+          const reqQty = parseFloat(it.quantity) || 0;
+          if (reqQty <= 0) continue;
+          const avail = warehouseStockByVariant.get(it.variant_id) ?? 0;
+          if (reqQty > avail) {
+            insufficientList.push(`${it.description} (pedido: ${reqQty}, disp.: ${avail})`);
+          }
+        }
+        if (insufficientList.length > 0) {
+          const mustBlock = Boolean(
+            (company as { block_sale_without_stock?: boolean } | null)?.block_sale_without_stock,
+          );
+          if (mustBlock) {
+            throw new Error(
+              `Stock insuficiente no armazém selecionado: ${insufficientList.join("; ")}. Ajuste o stock ou desative o bloqueio em Stock & Armazéns.`,
+            );
+          }
+          const proceed = window.confirm(
+            `Aviso de Stock Insuficiente:\n${insufficientList.join("\n")}\n\nDeseja emitir o documento mesmo assim? O stock ficará negativo para ajuste posterior.`,
+          );
+          if (!proceed) {
+            throw new Error("Emissão cancelada pelo utilizador devido a stock insuficiente.");
+          }
+        }
+      }
+
       // Check Billing Limits only when creating a new document
       if (!isEditing) {
         const { data: settings } = await supabase
@@ -1071,6 +1151,7 @@ function NovaFacturaPage() {
           .from("documents")
           .update({
             type: docType,
+            warehouse_id: isStockEligibleDoc ? selectedWarehouseId || null : null,
             number,
             sequence,
             year,
@@ -1144,7 +1225,7 @@ function NovaFacturaPage() {
           .from("documents")
           .insert({
             company_id: company.id,
-            warehouse_id: null,
+            warehouse_id: isStockEligibleDoc ? selectedWarehouseId || null : null,
             type: docType,
             number,
             sequence,
@@ -1221,6 +1302,15 @@ function NovaFacturaPage() {
 
       const { error: itemsError } = await supabase.from("document_items").insert(docItems);
       if (itemsError) throw itemsError;
+
+      // Enterprise Auto Stock Deduction (atomic & idempotent via SQL RPC, Products only)
+      if (targetStatus === "emitido" && isStockEligibleDoc && selectedWarehouseId) {
+        try {
+          await supabase.rpc("process_invoice_stock", { p_document_id: doc.id });
+        } catch (stockErr) {
+          console.error("Erro ao abater stock automático:", stockErr);
+        }
+      }
 
       // Sync any open receivable payment schedules linked to the referenced FT
       if (isLinkedReceipt && targetStatus === "emitido" && referenceInvoice.trim()) {
@@ -1327,6 +1417,8 @@ function NovaFacturaPage() {
       queryClient.invalidateQueries({ queryKey: ["documents"] });
       queryClient.invalidateQueries({ queryKey: ["reference_doc_search"] });
       queryClient.invalidateQueries({ queryKey: ["payment_schedules"] });
+      queryClient.invalidateQueries({ queryKey: ["stock_inventory"] });
+      queryClient.invalidateQueries({ queryKey: ["stock_movements"] });
       queryClient.invalidateQueries({ queryKey: ["source_document"] });
       if (editId) {
         queryClient.invalidateQueries({ queryKey: ["editing_document", editId] });
@@ -1697,6 +1789,32 @@ function NovaFacturaPage() {
                   </div>
                 )}
               </div>
+
+              {/* Conditional Fields: Enterprise Output Warehouse Selector */}
+              {isStockEligibleDoc && activeWarehouses.length > 0 && (
+                <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                      Armazém de Saída (Abate Automático de Produtos)
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Ao emitir, os produtos físicos abatem automaticamente deste armazém. Serviços não alteram o stock.
+                    </p>
+                  </div>
+                  <select
+                    disabled={isLockedEmittedDoc}
+                    value={selectedWarehouseId}
+                    onChange={(e) => setSelectedWarehouseId(e.target.value)}
+                    className="h-10 min-w-[200px] rounded-xl border border-indigo-500/30 bg-background px-3 text-xs font-bold text-foreground focus:border-primary focus:outline-none"
+                  >
+                    {activeWarehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} {w.is_default ? "(Principal)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Conditional Fields: References (RC, NC, ND) */}
               {isRefDoc && (

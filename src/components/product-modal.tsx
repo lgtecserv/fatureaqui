@@ -39,6 +39,8 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
     unit_of_measure: "un",
     custom_unit: "",
     price: "",
+    cost_price: "",
+    min_stock_level: "0",
     default_quantity: "1",
     sku: "",
   });
@@ -55,6 +57,8 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
           unit_of_measure: isCommonUnit ? uom : "outro",
           custom_unit: isCommonUnit ? "" : uom,
           price: initialData.product_variants?.[0]?.price?.toString() || "",
+          cost_price: initialData.product_variants?.[0]?.cost_price?.toString() || "",
+          min_stock_level: initialData.product_variants?.[0]?.min_stock_level?.toString() || "0",
           default_quantity: initialData.default_quantity?.toString() || "1",
           sku: initialData.product_variants?.[0]?.sku || "",
         });
@@ -66,6 +70,8 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
           unit_of_measure: "un",
           custom_unit: "",
           price: "",
+          cost_price: "",
+          min_stock_level: "0",
           default_quantity: "1",
           sku: "",
         });
@@ -129,11 +135,15 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
         // Atualizar variante de preço
         const variantId = initialData.product_variants?.[0]?.id;
         if (variantId) {
+          const parsedCost = parseFloat(formData.cost_price);
+          const parsedMinStock = parseInt(formData.min_stock_level, 10);
           const { data: updatedVariant, error: varErr } = await supabase
             .from("product_variants")
             .update({
               sku: finalSku,
               price: unitPrice,
+              cost_price: formData.type === "produto" && Number.isFinite(parsedCost) ? parsedCost : null,
+              min_stock_level: formData.type === "produto" && Number.isFinite(parsedMinStock) ? Math.max(0, parsedMinStock) : 0,
             })
             .eq("id", variantId)
             .select("*, products(name, type, unit_of_measure, description)")
@@ -177,12 +187,16 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
         productId = newProd.id;
 
         // Inserir variante padrão de preço
+        const parsedCost = parseFloat(formData.cost_price);
+        const parsedMinStock = parseInt(formData.min_stock_level, 10);
         const { data: newVariant, error: varErr } = await supabase
           .from("product_variants")
           .insert([{
             product_id: productId,
             sku: finalSku,
             price: unitPrice,
+            cost_price: formData.type === "produto" && Number.isFinite(parsedCost) ? parsedCost : null,
+            min_stock_level: formData.type === "produto" && Number.isFinite(parsedMinStock) ? Math.max(0, parsedMinStock) : 0,
           }])
           .select("*, products(name, type, unit_of_measure, description)")
           .single();
@@ -198,6 +212,7 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["variants_with_stock"] });
       queryClient.invalidateQueries({ queryKey: ["all_items_catalog"] });
+      queryClient.invalidateQueries({ queryKey: ["stock_product_variants"] });
       
       if (onProductCreated && data.variant) {
         onProductCreated(data.variant);
@@ -433,6 +448,40 @@ export function ProductModal({ isOpen, onClose, companyId, initialData, onProduc
               />
             </div>
           </div>
+
+          {/* Campos de Gestão de Stock (apenas para Produtos físicos, nunca Serviços) */}
+          {formData.type === "produto" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-2xl border border-border/70 bg-muted/25 p-3.5">
+              <div>
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
+                  Preço de Custo (MZN · Opcional)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.00"
+                  value={formData.cost_price}
+                  onChange={e => setFormData({ ...formData, cost_price: e.target.value })}
+                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
+                  Stock Mínimo (Alerta)
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  placeholder="Ex: 5"
+                  value={formData.min_stock_level}
+                  onChange={e => setFormData({ ...formData, min_stock_level: e.target.value })}
+                  className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
 
         </div>
 

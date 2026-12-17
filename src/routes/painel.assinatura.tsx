@@ -24,9 +24,11 @@ import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import {
   DEFAULT_BUSINESS_FEATURES,
+  DEFAULT_ENTERPRISE_FEATURES,
   DEFAULT_PRO_FEATURES,
   formatMzn,
   normalizeFeatureList,
+  type PaidPlanTier,
 } from "@/lib/plans";
 
 export const Route = createFileRoute("/painel/assinatura")({
@@ -51,14 +53,18 @@ function AssinaturaPage() {
     isLegacyProCycle,
     legacyAccessUntil,
     isOnBusinessPlan,
+    isOnEnterprisePlan,
     canSelectProPlan,
+    canSelectBusinessPlan,
     canUpgradeToBusiness,
+    canUpgradeToEnterprise,
     canRenewCurrentPlan,
     hasPendingRequest,
     pendingTargetPlan,
     trialDays,
     proPrice,
     businessPrice,
+    enterprisePrice,
     freeDocsLimit,
     daysLeft,
     expirationDate,
@@ -66,13 +72,15 @@ function AssinaturaPage() {
     isLoading,
   } = planAccess;
 
-  const [selectedPlan, setSelectedPlan] = useState<"pro" | "business">("business");
+  const [selectedPlan, setSelectedPlan] = useState<PaidPlanTier>("business");
 
   useEffect(() => {
-    if (!canSelectProPlan || activePaidPlan === "pro" || activePaidPlan === "business") {
-      setSelectedPlan("business");
+    if (isOnEnterprisePlan || activePaidPlan === "enterprise") {
+      setSelectedPlan("enterprise");
+    } else if (!canSelectProPlan || activePaidPlan === "pro" || activePaidPlan === "business") {
+      setSelectedPlan(activePaidPlan === "business" ? "enterprise" : "business");
     }
-  }, [canSelectProPlan, activePaidPlan]);
+  }, [canSelectProPlan, activePaidPlan, isOnEnterprisePlan]);
 
   const submitReceipt = useMutation({
     mutationFn: async () => {
@@ -80,12 +88,23 @@ function AssinaturaPage() {
       if (!file) throw new Error("Selecione o ficheiro de comprovativo (PDF, JPG ou PNG).");
 
       // Double-check strict downgrade security margin
-      const targetPlan: "pro" | "business" =
-        selectedPlan === "pro" && !canSelectProPlan ? "business" : selectedPlan;
+      const targetPlan: PaidPlanTier =
+        selectedPlan === "pro" && !canSelectProPlan
+          ? isOnEnterprisePlan
+            ? "enterprise"
+            : "business"
+          : selectedPlan === "business" && !canSelectBusinessPlan
+            ? "enterprise"
+            : selectedPlan;
 
       if (selectedPlan === "pro" && !canSelectProPlan) {
         throw new Error(
-          "Margem de segurança: empresas no Plano Business não podem descer para o Plano Pro.",
+          "Margem de segurança: empresas nos planos Business/Enterprise não podem descer para o Plano Pro.",
+        );
+      }
+      if (selectedPlan === "business" && !canSelectBusinessPlan) {
+        throw new Error(
+          "Margem de segurança: empresas no Plano Enterprise não podem descer para o Plano Business.",
         );
       }
 
@@ -170,10 +189,14 @@ function AssinaturaPage() {
       }
     },
     onSuccess: () => {
+      const planLabel =
+        selectedPlan === "enterprise"
+          ? "Enterprise"
+          : selectedPlan === "business"
+            ? "Business"
+            : "Pro";
       toast.success(
-        `Comprovativo enviado para o Plano ${
-          selectedPlan === "business" ? "Business" : "Pro"
-        }! Aguarde a aprovação do administrador.`,
+        `Comprovativo enviado para o Plano ${planLabel}! Aguarde a aprovação do administrador.`,
       );
       setFile(null);
       setNotes("");
@@ -192,11 +215,21 @@ function AssinaturaPage() {
     settings?.business_plan_features,
     DEFAULT_BUSINESS_FEATURES,
   );
+  const enterpriseFeatures = normalizeFeatureList(
+    settings?.enterprise_plan_features,
+    DEFAULT_ENTERPRISE_FEATURES,
+  );
 
-  const selectAndScroll = (plan: "pro" | "business") => {
+  const selectAndScroll = (plan: PaidPlanTier) => {
     if (plan === "pro" && !canSelectProPlan) {
       toast.error(
-        "Esta empresa encontra-se no Plano Business e não pode descer para o Plano Pro.",
+        "Esta empresa encontra-se num plano superior e não pode descer para o Plano Pro.",
+      );
+      return;
+    }
+    if (plan === "business" && !canSelectBusinessPlan) {
+      toast.error(
+        "Esta empresa encontra-se no Plano Enterprise e não pode descer para o Plano Business.",
       );
       return;
     }
@@ -205,14 +238,16 @@ function AssinaturaPage() {
   };
 
   const currentPlanLabel =
-    activePaidPlan === "business"
-      ? settings?.business_plan_name || "Plano Business"
-      : activePaidPlan === "pro"
-        ? settings?.pro_plan_name || "Plano Pro"
-        : `${settings?.free_plan_name || "Teste Grátis"} (${trialDays} dias)`;
+    activePaidPlan === "enterprise"
+      ? settings?.enterprise_plan_name || "Plano Enterprise"
+      : activePaidPlan === "business"
+        ? settings?.business_plan_name || "Plano Business"
+        : activePaidPlan === "pro"
+          ? settings?.pro_plan_name || "Plano Pro"
+          : `${settings?.free_plan_name || "Teste Grátis"} (${trialDays} dias)`;
 
   const showPaymentSection =
-    !isOnBusinessPlan || canRenewCurrentPlan || !isSubActive;
+    !isOnEnterprisePlan || canRenewCurrentPlan || !isSubActive;
 
   return (
     <>
@@ -310,6 +345,72 @@ function AssinaturaPage() {
                 em validação. O seu acesso atual mantém-se totalmente operacional entretanto!
               </p>
             )}
+          </div>
+
+          {/* Card 4: Plano Enterprise (5.000 MT/mês — Stock & Multi-Armazém) */}
+          <div className="relative flex flex-col rounded-2xl border-2 border-indigo-500 bg-gradient-to-b from-indigo-50/50 to-card p-6 shadow-elevated md:col-span-3">
+            <span className="absolute -top-3 left-4 inline-flex items-center gap-1 rounded-full bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-sm">
+              <Building2 className="h-3.5 w-3.5" /> Gestão Total · Stock & Multi-Armazém
+            </span>
+
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+              <div className="space-y-2 max-w-2xl">
+                <h3 className="text-xl font-extrabold text-foreground">
+                  {settings?.enterprise_plan_name || "Plano Enterprise"}
+                </h3>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-3xl font-extrabold tabular text-indigo-700">
+                    {isLoading ? "..." : formatMzn(enterprisePrice)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">/mês</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {settings?.enterprise_plan_description ||
+                    "Tudo do Business + Gestão Profissional de Stock, Múltiplos Armazéns, Transferências e Abate Automático na Faturação."}
+                </p>
+
+                <ul className="mt-3 grid gap-2 sm:grid-cols-2 text-sm text-foreground/90">
+                  {enterpriseFeatures.map((f, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <CheckCircle className="h-4 w-4 shrink-0 text-indigo-600 mt-0.5" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="lg:w-64 shrink-0">
+                {activePaidPlan === "enterprise" && !canRenewCurrentPlan ? (
+                  <button
+                    disabled
+                    className="flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-indigo-400 bg-indigo-100 text-xs font-bold text-indigo-900"
+                  >
+                    <Building2 className="h-4 w-4" /> Plano Enterprise Ativo ({daysLeft}d)
+                  </button>
+                ) : activePaidPlan === "enterprise" && canRenewCurrentPlan ? (
+                  <button
+                    type="button"
+                    onClick={() => selectAndScroll("enterprise")}
+                    disabled={hasPendingRequest}
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 transition disabled:opacity-50"
+                  >
+                    Renovar Enterprise ({daysLeft}d) <ArrowRight className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => selectAndScroll("enterprise")}
+                    disabled={hasPendingRequest && !isSubActive}
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-indigo-600 text-white text-sm font-bold shadow-soft hover:bg-indigo-700 transition disabled:opacity-50"
+                  >
+                    {canUpgradeToEnterprise && isSubActive
+                      ? "Subir para Enterprise"
+                      : "Ativar Plano Enterprise"}
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -505,6 +606,72 @@ function AssinaturaPage() {
               </button>
             )}
           </div>
+
+          {/* Card 4: Plano Enterprise (5.000 MT/mês — Stock & Multi-Armazém) */}
+          <div className="relative flex flex-col rounded-2xl border-2 border-indigo-500 bg-gradient-to-b from-indigo-50/50 to-card p-6 shadow-elevated md:col-span-3">
+            <span className="absolute -top-3 left-4 inline-flex items-center gap-1 rounded-full bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-sm">
+              <Building2 className="h-3.5 w-3.5" /> Gestão Total · Stock & Multi-Armazém
+            </span>
+
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+              <div className="space-y-2 max-w-2xl">
+                <h3 className="text-xl font-extrabold text-foreground">
+                  {settings?.enterprise_plan_name || "Plano Enterprise"}
+                </h3>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-3xl font-extrabold tabular text-indigo-700">
+                    {isLoading ? "..." : formatMzn(enterprisePrice)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">/mês</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {settings?.enterprise_plan_description ||
+                    "Tudo do Business + Gestão Profissional de Stock, Múltiplos Armazéns, Transferências e Abate Automático na Faturação."}
+                </p>
+
+                <ul className="mt-3 grid gap-2 sm:grid-cols-2 text-sm text-foreground/90">
+                  {enterpriseFeatures.map((f, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <CheckCircle className="h-4 w-4 shrink-0 text-indigo-600 mt-0.5" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="lg:w-64 shrink-0">
+                {activePaidPlan === "enterprise" && !canRenewCurrentPlan ? (
+                  <button
+                    disabled
+                    className="flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-indigo-400 bg-indigo-100 text-xs font-bold text-indigo-900"
+                  >
+                    <Building2 className="h-4 w-4" /> Plano Enterprise Ativo ({daysLeft}d)
+                  </button>
+                ) : activePaidPlan === "enterprise" && canRenewCurrentPlan ? (
+                  <button
+                    type="button"
+                    onClick={() => selectAndScroll("enterprise")}
+                    disabled={hasPendingRequest}
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 transition disabled:opacity-50"
+                  >
+                    Renovar Enterprise ({daysLeft}d) <ArrowRight className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => selectAndScroll("enterprise")}
+                    disabled={hasPendingRequest && !isSubActive}
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-indigo-600 text-white text-sm font-bold shadow-soft hover:bg-indigo-700 transition disabled:opacity-50"
+                  >
+                    {canUpgradeToEnterprise && isSubActive
+                      ? "Subir para Enterprise"
+                      : "Ativar Plano Enterprise"}
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Upload Payment Proof Section */}
@@ -538,17 +705,31 @@ function AssinaturaPage() {
                       Pro · {formatMzn(proPrice)}
                     </button>
                   )}
+                  {canSelectBusinessPlan && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPlan("business")}
+                      className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition inline-flex items-center gap-1 ${
+                        selectedPlan === "business"
+                          ? "bg-amber-600 text-white shadow-xs"
+                          : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      <Crown className="h-3.5 w-3.5" />
+                      Business · {formatMzn(businessPrice)}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setSelectedPlan("business")}
+                    onClick={() => setSelectedPlan("enterprise")}
                     className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition inline-flex items-center gap-1 ${
-                      selectedPlan === "business"
-                        ? "bg-amber-600 text-white shadow-xs"
+                      selectedPlan === "enterprise"
+                        ? "bg-indigo-600 text-white shadow-xs"
                         : "text-slate-600 hover:bg-slate-100"
                     }`}
                   >
-                    <Crown className="h-3.5 w-3.5" />
-                    Business · {formatMzn(businessPrice)}
+                    <Building2 className="h-3.5 w-3.5" />
+                    Enterprise · {formatMzn(enterprisePrice)}
                   </button>
                 </div>
               </div>
@@ -704,7 +885,13 @@ function AssinaturaPage() {
                       {submitReceipt.isPending ? (
                         <Loader2 className="h-5 w-5 animate-spin" />
                       ) : (
-                        `Enviar para Aprovação (${selectedPlan === "business" ? "Business" : "Pro"})`
+                        `Enviar para Aprovação (${
+                          selectedPlan === "enterprise"
+                            ? "Enterprise"
+                            : selectedPlan === "business"
+                              ? "Business"
+                              : "Pro"
+                        })`
                       )}
                     </button>
                   </div>

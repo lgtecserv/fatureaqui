@@ -220,6 +220,8 @@ function FacturacaoPage() {
       queryClient.invalidateQueries({ queryKey: ["documents"] });
       queryClient.invalidateQueries({ queryKey: ["reference_doc_search"] });
       queryClient.invalidateQueries({ queryKey: ["payment_schedules"] });
+      queryClient.invalidateQueries({ queryKey: ["stock_inventory"] });
+      queryClient.invalidateQueries({ queryKey: ["stock_movements"] });
       toast.success("Documento anulado com sucesso.");
       setDocToCancel(null);
     },

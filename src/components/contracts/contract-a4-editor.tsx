@@ -18,6 +18,8 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  ChevronDown,
+  ChevronUp,
   FileSignature,
   Heading1,
   Heading2,
@@ -99,6 +101,7 @@ export const ContractA4Editor = forwardRef<ContractA4EditorHandle, ContractA4Edi
     const [estimatedPages, setEstimatedPages] = useState(1);
     const [activePage, setActivePage] = useState(1);
     const [isFindOpen, setIsFindOpen] = useState(false);
+    const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
     const [findQuery, setFindQuery] = useState("");
     const [replaceQuery, setReplaceQuery] = useState("");
     const [findMatches, setFindMatches] = useState(0);
@@ -300,7 +303,20 @@ export const ContractA4Editor = forwardRef<ContractA4EditorHandle, ContractA4Edi
 
     return (
       <div className="flex flex-col h-full min-h-0 bg-slate-100/80 dark:bg-slate-950/50">
-        {/* Permanent Rich Formatting Toolbar */}
+        {/* Collapsible Rich Formatting Toolbar */}
+        {isToolbarCollapsed ? (
+          <div className="shrink-0 border-b border-border bg-card/90 px-3 py-1 flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>Ferramentas de formatação recolhidas</span>
+            <button
+              type="button"
+              onClick={() => setIsToolbarCollapsed(false)}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted transition"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+              <span>Mostrar formatação</span>
+            </button>
+          </div>
+        ) : (
         <div className="shrink-0 border-b border-border bg-card px-3 py-2 flex flex-wrap items-center gap-1 shadow-2xs">
           {/* Undo / Redo */}
           <button
@@ -512,7 +528,18 @@ export const ContractA4Editor = forwardRef<ContractA4EditorHandle, ContractA4Edi
           >
             <Search className="h-3.5 w-3.5" />
           </button>
+
+          <button
+            type="button"
+            onClick={() => setIsToolbarCollapsed(true)}
+            className="ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition"
+            title="Recolher barra de formatação"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Recolher</span>
+          </button>
         </div>
+        )}
 
         {/* Inline Find & Replace Bar */}
         {isFindOpen && (

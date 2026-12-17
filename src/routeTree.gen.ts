@@ -25,6 +25,7 @@ import { Route as PainelIndexRouteImport } from './routes/painel.index'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as PainelTransferenciasRouteImport } from './routes/painel.transferencias'
 import { Route as PainelSuporteRouteImport } from './routes/painel.suporte'
+import { Route as PainelStockRouteImport } from './routes/painel.stock'
 import { Route as PainelRhRouteImport } from './routes/painel.rh'
 import { Route as PainelProdutosRouteImport } from './routes/painel.produtos'
 import { Route as PainelPagamentosRouteImport } from './routes/painel.pagamentos'
@@ -140,6 +141,11 @@ const PainelTransferenciasRoute = PainelTransferenciasRouteImport.update({
 const PainelSuporteRoute = PainelSuporteRouteImport.update({
   id: '/suporte',
   path: '/suporte',
+  getParentRoute: () => PainelRoute,
+} as any)
+const PainelStockRoute = PainelStockRouteImport.update({
+  id: '/stock',
+  path: '/stock',
   getParentRoute: () => PainelRoute,
 } as any)
 const PainelRhRoute = PainelRhRouteImport.update({
@@ -359,6 +365,7 @@ export interface FileRoutesByFullPath {
   '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
   '/painel/rh': typeof PainelRhRouteWithChildren
+  '/painel/stock': typeof PainelStockRoute
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
   '/admin/': typeof AdminIndexRoute
@@ -409,6 +416,7 @@ export interface FileRoutesByTo {
   '/painel/lotes': typeof PainelLotesRoute
   '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
+  '/painel/stock': typeof PainelStockRoute
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
   '/admin': typeof AdminIndexRoute
@@ -464,6 +472,7 @@ export interface FileRoutesById {
   '/painel/pagamentos': typeof PainelPagamentosRoute
   '/painel/produtos': typeof PainelProdutosRoute
   '/painel/rh': typeof PainelRhRouteWithChildren
+  '/painel/stock': typeof PainelStockRoute
   '/painel/suporte': typeof PainelSuporteRoute
   '/painel/transferencias': typeof PainelTransferenciasRoute
   '/admin/': typeof AdminIndexRoute
@@ -520,6 +529,7 @@ export interface FileRouteTypes {
     | '/painel/pagamentos'
     | '/painel/produtos'
     | '/painel/rh'
+    | '/painel/stock'
     | '/painel/suporte'
     | '/painel/transferencias'
     | '/admin/'
@@ -570,6 +580,7 @@ export interface FileRouteTypes {
     | '/painel/lotes'
     | '/painel/pagamentos'
     | '/painel/produtos'
+    | '/painel/stock'
     | '/painel/suporte'
     | '/painel/transferencias'
     | '/admin'
@@ -624,6 +635,7 @@ export interface FileRouteTypes {
     | '/painel/pagamentos'
     | '/painel/produtos'
     | '/painel/rh'
+    | '/painel/stock'
     | '/painel/suporte'
     | '/painel/transferencias'
     | '/admin/'
@@ -771,6 +783,13 @@ declare module '@tanstack/react-router' {
       path: '/suporte'
       fullPath: '/painel/suporte'
       preLoaderRoute: typeof PainelSuporteRouteImport
+      parentRoute: typeof PainelRoute
+    }
+    '/painel/stock': {
+      id: '/painel/stock'
+      path: '/stock'
+      fullPath: '/painel/stock'
+      preLoaderRoute: typeof PainelStockRouteImport
       parentRoute: typeof PainelRoute
     }
     '/painel/rh': {
@@ -1111,6 +1130,7 @@ interface PainelRouteChildren {
   PainelPagamentosRoute: typeof PainelPagamentosRoute
   PainelProdutosRoute: typeof PainelProdutosRoute
   PainelRhRoute: typeof PainelRhRouteWithChildren
+  PainelStockRoute: typeof PainelStockRoute
   PainelSuporteRoute: typeof PainelSuporteRoute
   PainelTransferenciasRoute: typeof PainelTransferenciasRoute
   PainelIndexRoute: typeof PainelIndexRoute
@@ -1133,6 +1153,7 @@ const PainelRouteChildren: PainelRouteChildren = {
   PainelPagamentosRoute: PainelPagamentosRoute,
   PainelProdutosRoute: PainelProdutosRoute,
   PainelRhRoute: PainelRhRouteWithChildren,
+  PainelStockRoute: PainelStockRoute,
   PainelSuporteRoute: PainelSuporteRoute,
   PainelTransferenciasRoute: PainelTransferenciasRoute,
   PainelIndexRoute: PainelIndexRoute,
