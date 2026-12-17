@@ -2,6 +2,7 @@ import { MT } from "@/lib/format";
 import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
 import { DocumentStatusWatermark } from "./document-status-watermark";
+import { ReceiptBalanceSummary } from "./receipt-balance-summary";
 import type { TemplateProps } from "./types";
 
 export function TemplateClassic({
@@ -221,6 +222,7 @@ export function TemplateClassic({
                   <span className="font-bold text-gray-900">{tr.labels.totalToPay}:</span>
                   <span className="font-black text-xl" style={{ color: primaryColor }}>{MT(calculations.total)}</span>
                 </div>
+                <ReceiptBalanceSummary documentData={documentData} language={language} />
               </div>
             </div>
           )}

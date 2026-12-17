@@ -1,5 +1,4 @@
 import { ShieldCheck, Zap, BarChart3, Cloud } from "lucide-react";
-import FlameWrap from "@/components/ui/flame-wrap";
 import { useTranslation } from "react-i18next";
 
 export function FeaturesSection() {
@@ -53,24 +52,18 @@ export function FeaturesSection() {
 
         <div className="mt-16 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
           {features.map((f, i) => (
-            <FlameWrap 
+            <div
               key={i}
-              color={f.flameColor}
-              radius={16} // rounded-2xl is 1rem = 16px
-              intensity={0.4}
-              height={100}
-              spread={12}
+              className="relative rounded-2xl border border-border bg-card p-6 shadow-sm transition-all hover:shadow-md hover:border-primary/30 h-full"
             >
-              <div className="relative rounded-2xl border border-border bg-card p-6 shadow-sm transition-all hover:shadow-md hover:border-primary/20 h-full">
-                <div className={`inline-flex h-12 w-12 items-center justify-center rounded-xl ${f.bg}`}>
-                  <f.icon className={`h-6 w-6 ${f.color}`} />
-                </div>
-                <h3 className="mt-5 text-xl font-bold text-foreground">{f.title}</h3>
-                <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
-                  {f.description}
-                </p>
+              <div className={`inline-flex h-12 w-12 items-center justify-center rounded-xl ${f.bg}`}>
+                <f.icon className={`h-6 w-6 ${f.color}`} />
               </div>
-            </FlameWrap>
+              <h3 className="mt-5 text-xl font-bold text-foreground">{f.title}</h3>
+              <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
+                {f.description}
+              </p>
+            </div>
           ))}
         </div>
       </div>

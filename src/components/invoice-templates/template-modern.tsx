@@ -3,6 +3,7 @@ import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
 import { Phone, MapPin, Mail } from "lucide-react";
 import { DocumentStatusWatermark } from "./document-status-watermark";
+import { ReceiptBalanceSummary } from "./receipt-balance-summary";
 import type { TemplateProps } from "./types";
 
 export function TemplateModern({
@@ -259,6 +260,7 @@ export function TemplateModern({
                   <span className="uppercase tracking-widest text-xs">{tr.labels.total}</span>
                   <span>{MT(calculations.total)}</span>
                 </div>
+                <ReceiptBalanceSummary documentData={documentData} language={language} />
               </div>
             )}
           </div>

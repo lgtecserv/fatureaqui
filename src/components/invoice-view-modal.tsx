@@ -83,6 +83,10 @@ export function InvoiceViewModal({ isOpen, onClose, documentId, company }: Invoi
     driver: doc?.driver || undefined,
     vehicle_plate: doc?.vehicle_plate || undefined,
     observations: doc?.observations || undefined,
+    amount_paid: doc?.amount_paid ?? undefined,
+    referenced_invoice_total: doc?.referenced_invoice_total ?? undefined,
+    previous_paid_amount: doc?.previous_paid_amount ?? undefined,
+    remaining_balance: doc?.remaining_balance ?? undefined,
   };
 
   const clientData = {

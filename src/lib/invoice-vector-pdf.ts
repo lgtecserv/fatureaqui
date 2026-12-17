@@ -45,6 +45,10 @@ export interface VectorInvoicePdfOptions {
     vehicle_plate?: string;
     observations?: string;
     number?: string;
+    amount_paid?: number;
+    referenced_invoice_total?: number;
+    previous_paid_amount?: number;
+    remaining_balance?: number;
   };
   items: DocumentItemFormState[];
   calculations: {
@@ -899,7 +903,72 @@ export async function buildInvoiceVectorPdf(
       totY + 6
     );
     pdf.text(fmtMt(calculations.total), totX + totW - 3, totY + 6, { align: "right" });
-    totY += 15;
+    totY += 12;
+
+    if (
+      documentData.type === "RC" &&
+      documentData.reference_invoice &&
+      documentData.referenced_invoice_total !== undefined &&
+      documentData.referenced_invoice_total !== null
+    ) {
+      const invTotal = Number(documentData.referenced_invoice_total) || 0;
+      const prevPaid = Number(documentData.previous_paid_amount) || 0;
+      const paidNow = Number(documentData.amount_paid ?? calculations.total) || 0;
+      const remaining = Math.max(0, Number(documentData.remaining_balance ?? 0) || 0);
+      const receiptRows: Array<{ label: string; value: string; bold?: boolean }> = [
+        {
+          label: normalizePdfLatinText(language === "en" ? "Invoice Total" : "Total Fatura"),
+          value: fmtMt(invTotal),
+        },
+      ];
+      if (prevPaid > 0.01) {
+        receiptRows.push({
+          label: normalizePdfLatinText(language === "en" ? "Prev. Paid" : "Pago Anterior"),
+          value: fmtMt(prevPaid),
+        });
+      }
+      receiptRows.push({
+        label: normalizePdfLatinText(language === "en" ? "Paid Here" : "Pago Neste Recibo"),
+        value: fmtMt(paidNow),
+      });
+      receiptRows.push({
+        label: normalizePdfLatinText(language === "en" ? "Remaining" : "Remanescente"),
+        value: `${fmtMt(remaining)}${remaining <= 0.01 ? (language === "en" ? " (Settled)" : " (Pago)") : ""}`,
+        bold: true,
+      });
+
+      const boxH = 5 + receiptRows.length * 4.6 + 2;
+      pdf.setFillColor(248, 250, 252);
+      pdf.setDrawColor(203, 213, 225);
+      pdf.setLineWidth(0.25);
+      pdf.rect(totX, totY, totW, boxH, "FD");
+
+      let rowY = totY + 4;
+      pdf.setFont(baseFont, "bold");
+      pdf.setFontSize(7.2);
+      pdf.setTextColor(55, 65, 81);
+      pdf.text(
+        normalizePdfLatinText(
+          `${language === "en" ? "Settlement" : "Liquidacao"} (${documentData.reference_invoice})`
+        ),
+        totX + 2.5,
+        rowY
+      );
+      rowY += 4.5;
+
+      for (const rr of receiptRows) {
+        pdf.setFont(baseFont, rr.bold ? "bold" : "normal");
+        pdf.setFontSize(7.5);
+        pdf.setTextColor(rr.bold ? 17 : 75, rr.bold ? 24 : 85, rr.bold ? 39 : 99);
+        pdf.text(rr.label, totX + 2.5, rowY);
+        pdf.setFont(baseFont, "bold");
+        pdf.text(rr.value, totX + totW - 2.5, rowY, { align: "right" });
+        rowY += 4.6;
+      }
+      totY += boxH + 4;
+    } else {
+      totY += 3;
+    }
 
     // Signature block
     if (sigImg) {

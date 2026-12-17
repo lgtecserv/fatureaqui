@@ -109,7 +109,7 @@ export function DocumentReferenceCombobox({
         if (ftNumbers.length > 0) {
           const { data: linkedDocs } = await supabase
             .from("documents")
-            .select("type, total, status, reference_invoice")
+            .select("type, total, amount_paid, status, reference_invoice")
             .eq("company_id", companyId)
             .in("reference_invoice", ftNumbers)
             .in("type", ["RC", "NC", "ND"])
@@ -122,7 +122,10 @@ export function DocumentReferenceCombobox({
           for (const ld of linkedDocs || []) {
             const ref = ld.reference_invoice;
             if (!ref) continue;
-            const total = Number(ld.total) || 0;
+            const total =
+              ld.type === "RC"
+                ? Number(ld.amount_paid ?? ld.total) || 0
+                : Number(ld.total) || 0;
             if (ld.type === "RC") rcMap[ref] = (rcMap[ref] || 0) + total;
             else if (ld.type === "NC") ncMap[ref] = (ncMap[ref] || 0) + total;
             else if (ld.type === "ND") ndMap[ref] = (ndMap[ref] || 0) + total;

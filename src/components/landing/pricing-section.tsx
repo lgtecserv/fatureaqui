@@ -1,6 +1,5 @@
 import { Check, Crown, Radio, X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
-import FlameWrap from "@/components/ui/flame-wrap";
 import { useSystemSettings } from "@/hooks/use-system-settings";
 import {
   DEFAULT_BUSINESS_FEATURES,
@@ -109,9 +108,9 @@ export function PricingSection() {
           {plans.map((p) => {
             const cardContent = (
               <div
-                className={`relative flex flex-col rounded-3xl p-7 sm:p-8 h-full shadow-xl ${
+                className={`relative flex flex-col rounded-3xl p-7 sm:p-8 h-full shadow-xl transition-transform duration-300 ${
                   p.highlighted
-                    ? "bg-primary text-primary-foreground ring-4 ring-primary/20"
+                    ? "bg-gradient-to-br from-emerald-700 via-primary to-emerald-900 text-white ring-4 ring-emerald-500/30 shadow-[0_24px_60px_-15px_rgba(2,102,77,0.45)] lg:-translate-y-1"
                     : "bg-card border border-border"
                 }`}
               >
@@ -131,14 +130,14 @@ export function PricingSection() {
                 <div className="mb-6">
                   <h3
                     className={`text-xl font-bold ${
-                      p.highlighted ? "text-primary-foreground" : "text-foreground"
+                      p.highlighted ? "text-white" : "text-foreground"
                     }`}
                   >
                     {p.name}
                   </h3>
                   <p
                     className={`mt-2 text-sm ${
-                      p.highlighted ? "text-primary-foreground/85" : "text-muted-foreground"
+                      p.highlighted ? "text-white/85" : "text-muted-foreground"
                     }`}
                   >
                     {p.description}
@@ -149,7 +148,7 @@ export function PricingSection() {
                     </span>
                     <span
                       className={`text-sm font-medium ${
-                        p.highlighted ? "text-primary-foreground/75" : "text-muted-foreground"
+                        p.highlighted ? "text-white/75" : "text-muted-foreground"
                       }`}
                     >
                       {p.period}
@@ -163,13 +162,13 @@ export function PricingSection() {
                       {f.included ? (
                         <Check
                           className={`h-4 w-4 mt-0.5 shrink-0 ${
-                            p.highlighted ? "text-primary-foreground" : "text-primary"
+                            p.highlighted ? "text-emerald-200" : "text-primary"
                           }`}
                         />
                       ) : (
                         <X
                           className={`h-4 w-4 mt-0.5 shrink-0 ${
-                            p.highlighted ? "text-primary-foreground/40" : "text-muted-foreground/45"
+                            p.highlighted ? "text-white/40" : "text-muted-foreground/45"
                           }`}
                         />
                       )}
@@ -177,10 +176,10 @@ export function PricingSection() {
                         className={`text-sm leading-snug ${
                           f.included
                             ? p.highlighted
-                              ? "text-primary-foreground"
+                              ? "text-white"
                               : "text-foreground"
                             : p.highlighted
-                              ? "text-primary-foreground/60"
+                              ? "text-white/60"
                               : "text-muted-foreground line-through/60"
                         }`}
                       >
@@ -194,7 +193,7 @@ export function PricingSection() {
                   to="/painel/assinatura"
                   className={`flex h-12 w-full items-center justify-center rounded-xl text-sm font-bold shadow-sm transition-all hover:opacity-95 z-10 ${
                     p.highlighted
-                      ? "bg-white text-primary hover:bg-gray-50"
+                      ? "bg-white text-emerald-900 hover:bg-emerald-50"
                       : "bg-primary text-primary-foreground hover:bg-primary/90"
                   }`}
                 >
@@ -203,19 +202,7 @@ export function PricingSection() {
               </div>
             );
 
-            return p.highlighted ? (
-              <FlameWrap
-                key={p.key}
-                color={[0.05, 0.7, 0.45]}
-                radius={24}
-                intensity={0.7}
-                height={150}
-                spread={20}
-                className="h-full"
-              >
-                {cardContent}
-              </FlameWrap>
-            ) : (
+            return (
               <div key={p.key} className="h-full">
                 {cardContent}
               </div>

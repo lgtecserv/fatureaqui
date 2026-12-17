@@ -136,6 +136,7 @@ export interface Company {
   emola_number?: string | null;
   stamp_style?: "style1" | "style2" | "style3" | "style4" | "style5";
   use_digital_stamp?: boolean;
+  trial_days_override?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -200,6 +201,9 @@ export interface Document {
   invoice_date: string | null;
   amount_paid: number | null;
   payment_date: string | null;
+  referenced_invoice_total?: number | null;
+  previous_paid_amount?: number | null;
+  remaining_balance?: number | null;
   // NC/ND specific
   reference_invoice: string | null;
   reference_date: string | null;

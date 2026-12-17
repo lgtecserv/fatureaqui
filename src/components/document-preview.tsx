@@ -5,11 +5,12 @@ import { TemplateCorporate } from "./invoice-templates/template-corporate";
 import { TemplateModern } from "./invoice-templates/template-modern";
 import { TemplateGeometric } from "./invoice-templates/template-geometric";
 import { TemplateBoutique } from "./invoice-templates/template-boutique";
+import type { TemplateClientInfo } from "./invoice-templates/types";
 
 export interface DocumentPreviewProps {
   language?: InvoiceLanguage;
   company: Company | null;
-  client: any;
+  client: TemplateClientInfo | null;
   documentData: {
     type: DocumentType;
     status?: DocumentStatus;
@@ -23,6 +24,10 @@ export interface DocumentPreviewProps {
     vehicle_plate?: string;
     observations?: string;
     number?: string;
+    amount_paid?: number;
+    referenced_invoice_total?: number;
+    previous_paid_amount?: number;
+    remaining_balance?: number;
   };
   items: DocumentItemFormState[];
   calculations: {

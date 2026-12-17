@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, LayoutDashboard, FileText, Package, Users, Settings, LogOut, ChevronLeft, ChevronRight, Menu, Factory, Warehouse, ShoppingCart, Boxes, ArrowRightLeft } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { differenceInDays } from "date-fns";
+import { computePlanAccess } from "@/lib/plans";
 import { PageTransition } from "@/components/ui/page-transition";
 import { useTranslation } from "react-i18next";
 import { AiAssistantWidget } from "@/components/ai-assistant-widget";
@@ -217,26 +217,14 @@ function PainelLayout() {
           return;
         }
 
-        const subPlan = String(subscription?.plan_type || "").toLowerCase();
-        const hasActivePaidSub =
-          subscription &&
-          (subPlan === "pro" || subPlan === "business") &&
-          (subscription.status === "ativo" || subscription.status === "active") &&
-          subscription.valid_until &&
-          new Date(subscription.valid_until) > new Date();
+        const access = computePlanAccess(company, subscription, settings);
 
         // Se tem Pro ou Business ativo, não há limites.
-        if (!hasActivePaidSub && company?.id) {
-          // A. Verificar Tempo (Trial Days - padrão 7 dias)
-          const daysSinceRegistration = company?.created_at
-            ? differenceInDays(new Date(), new Date(company.created_at))
-            : 0;
-          const trialLimit =
-            typeof settings?.trial_days === "number" ? settings.trial_days : 7;
-
-          if (trialLimit <= 0 || daysSinceRegistration > trialLimit) {
+        if (!access.isSubActive && company?.id) {
+          // A. Verificar Tempo (empresas antigas mantêm 30 dias; novas seguem settings.trial_days)
+          if (!access.isTrialActive) {
             setIsBlocked(true);
-            setBlockReason(t("layout.trial_expired", { days: trialLimit }));
+            setBlockReason(t("layout.trial_expired", { days: access.trialDays }));
           } else {
             // B. Verificar Limite de Documentos deste mês
             const date = new Date();
@@ -251,10 +239,7 @@ function PainelLayout() {
               .lte("date", endOfMonth);
 
             const currentDocs = count || 0;
-            const docLimit =
-              typeof settings?.free_plan_docs_limit === "number"
-                ? settings.free_plan_docs_limit
-                : 5;
+            const docLimit = access.freeDocsLimit;
 
             // Se for 0, é ilimitado (nas configs do admin).
             if (docLimit > 0 && currentDocs >= docLimit) {

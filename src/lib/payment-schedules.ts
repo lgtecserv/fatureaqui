@@ -276,30 +276,10 @@ export async function liquidatePaymentSchedule(input: LiquidateScheduleInput): P
         order_index: 0,
       });
 
-      // Compute cumulative paid vs FT net total (accounting for any NCs/NDs + previous RCs)
-      const { data: relatedDocs } = await supabase
-        .from("documents")
-        .select("type, total, status")
-        .eq("company_id", company.id)
-        .eq("reference_invoice", ftDoc.number)
-        .neq("status", "cancelado")
-        .neq("status", "rascunho");
-
-      let totalRcs = 0;
-      let totalNcs = 0;
-      let totalNds = 0;
-      for (const rel of relatedDocs || []) {
-        const val = Number(rel.total) || 0;
-        if (rel.type === "RC") totalRcs += val;
-        if (rel.type === "NC") totalNcs += val;
-        if (rel.type === "ND") totalNds += val;
-      }
-      const netInvoiceTotal = Math.max(0, Number(ftDoc.total) + totalNds - totalNcs);
-      const nextFtStatus = netInvoiceTotal - totalRcs <= 0.01 ? "pago" : "parcial";
-
-      if (ftDoc.status !== nextFtStatus) {
-        await supabase.from("documents").update({ status: nextFtStatus }).eq("id", ftDoc.id);
-      }
+      // Note: Do NOT update FT status directly from client here because database trigger
+      // prevent_emitted_document_tampering() guards emitted documents; server-side
+      // tr_sync_referenced_invoice_status() automatically syncs FT status between
+      // 'emitido', 'parcial', and 'pago' when an RC/NC is inserted or updated.
     }
   }
 

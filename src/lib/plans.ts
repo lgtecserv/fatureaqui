@@ -112,6 +112,7 @@ export interface CompanyLike {
   id?: string;
   user_id?: string;
   created_at?: string | null;
+  trial_days_override?: number | null;
 }
 
 export interface PlanAccessSummary {
@@ -205,10 +206,15 @@ export function computePlanAccess(
   settings?: Partial<SystemSettings> | null,
   now: Date = new Date(),
 ): PlanAccessSummary {
-  const trialDays =
+  const settingsTrialDays =
     typeof settings?.trial_days === "number" && Number.isFinite(settings.trial_days)
       ? Math.max(0, settings.trial_days)
       : DEFAULT_TRIAL_DAYS;
+  const trialDays =
+    typeof company?.trial_days_override === "number" &&
+    Number.isFinite(company.trial_days_override)
+      ? Math.max(0, company.trial_days_override)
+      : settingsTrialDays;
   const proPrice =
     Number(settings?.pro_price) > 0 ? Number(settings?.pro_price) : DEFAULT_PRO_PRICE;
   const businessPrice =

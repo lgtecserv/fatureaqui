@@ -51,6 +51,7 @@ function AdminEmpresasPage() {
   const [editingCompany, setEditingCompany] = useState<AdminCompanyRow | null>(null);
   const [targetPlan, setTargetPlan] = useState<PlanTier>("pro");
   const [grantDays, setGrantDays] = useState<number>(30);
+  const [trialOverrideDays, setTrialOverrideDays] = useState<number>(30);
 
   const { data: companies, isLoading } = useQuery({
     queryKey: ["admin-companies"],
@@ -109,6 +110,13 @@ function AdminEmpresasPage() {
   const assignPlanMutation = useMutation({
     mutationFn: async () => {
       if (!editingCompany) return;
+      if (targetPlan === "free") {
+        const { error: trialErr } = await supabase.rpc("admin_set_company_trial_days", {
+          p_company_id: editingCompany.id,
+          p_trial_days: Math.max(0, trialOverrideDays),
+        });
+        if (trialErr) throw trialErr;
+      }
       const { error } = await supabase.rpc("admin_assign_company_plan", {
         p_company_user_id: editingCompany.user_id,
         p_plan_type: targetPlan,
@@ -297,6 +305,7 @@ function AdminEmpresasPage() {
                               setEditingCompany(comp);
                               setTargetPlan(access.activePaidPlan || access.rawPlanType || "pro");
                               setGrantDays(30);
+                              setTrialOverrideDays(access.trialDays);
                             }}
                           >
                             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -341,7 +350,20 @@ function AdminEmpresasPage() {
                 </select>
               </div>
 
-              {targetPlan !== "free" && (
+              {targetPlan === "free" ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Dias do Período Gratuito desta Empresa (ex.: 30 ou 7)
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="3650"
+                    value={trialOverrideDays}
+                    onChange={(e) => setTrialOverrideDays(parseInt(e.target.value, 10) || 0)}
+                  />
+                </div>
+              ) : (
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Dias de Validade a Conceder

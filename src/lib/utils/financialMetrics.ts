@@ -104,7 +104,10 @@ export function computeFinancialMetrics(documents: Document[], referenceDate: Da
   for (const doc of documents) {
     if (!isActiveIssuedDoc(doc) || !doc.reference_invoice) continue;
     const ref = doc.reference_invoice.trim();
-    const total = Number(doc.total) || 0;
+    const total =
+      doc.type === "RC"
+        ? Number(doc.amount_paid ?? doc.total) || 0
+        : Number(doc.total) || 0;
     if (doc.type === "RC") {
       rcByInvoice[ref] = (rcByInvoice[ref] || 0) + total;
     } else if (doc.type === "NC") {

@@ -196,6 +196,20 @@ function FacturacaoPage() {
 
   const cancelDocumentMutation = useMutation({
     mutationFn: async (doc: Document) => {
+      if (doc.type === "FT") {
+        const activeReceipts = documents.filter(
+          (d) =>
+            d.type === "RC" &&
+            d.reference_invoice === doc.number &&
+            d.status !== "rascunho" &&
+            d.status !== "cancelado",
+        );
+        if (activeReceipts.length > 0) {
+          throw new Error(
+            `Existem ${activeReceipts.length} recibo(s) ativo(s) ligado(s) à fatura ${doc.number}. Anule primeiro os recibos antes de anular esta fatura.`,
+          );
+        }
+      }
       const { error } = await supabase
         .from("documents")
         .update({ status: "cancelado", updated_at: new Date().toISOString() })
@@ -554,12 +568,28 @@ function FacturacaoPage() {
                         </td>
                         <td className="px-5 py-3.5 text-muted-foreground">{r.date}</td>
                         <td className="px-5 py-3.5 text-right font-bold tabular text-foreground">
-                          <div>{MT(r.total)}</div>
+                          <div>{MT(r.amount_paid ?? r.total)}</div>
                           {ftBalance && effectiveStatus === "parcial" && (
                             <div className="text-[10px] font-medium text-amber-foreground">
                               Falta {MT(ftBalance.remainingAmount)}
                             </div>
                           )}
+                          {r.type === "RC" &&
+                            r.reference_invoice &&
+                            r.remaining_balance !== null &&
+                            r.remaining_balance !== undefined && (
+                              <div
+                                className={`text-[10px] font-medium ${
+                                  Number(r.remaining_balance) > 0.01
+                                    ? "text-amber-foreground"
+                                    : "text-emerald-600 dark:text-emerald-400"
+                                }`}
+                              >
+                                {Number(r.remaining_balance) > 0.01
+                                  ? `Restam ${MT(r.remaining_balance)}`
+                                  : "Liquidado"}
+                              </div>
+                            )}
                         </td>
                         <td className="px-5 py-3.5">
                           <span
@@ -662,10 +692,16 @@ function FacturacaoPage() {
                                         })
                                       }
                                       className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition"
-                                      title="Emitir Recibo desta Fatura"
+                                      title={
+                                        ftBalance && effectiveStatus === "parcial"
+                                          ? `Emitir Recibo do Remanescente (${MT(ftBalance.remainingAmount)})`
+                                          : "Emitir Recibo desta Fatura"
+                                      }
                                     >
                                       <Receipt className="h-3.5 w-3.5" />
-                                      <span className="hidden xl:inline">Recibo</span>
+                                      <span className="hidden xl:inline">
+                                        {effectiveStatus === "parcial" ? "Recibo Restante" : "Recibo"}
+                                      </span>
                                     </button>
                                   </>
                                 )}
@@ -832,9 +868,15 @@ function FacturacaoPage() {
                   >
                     <Receipt className="h-5 w-5 text-primary shrink-0 mt-0.5" />
                     <div>
-                      <div className="text-sm font-bold text-foreground">Emitir Recibo (RC)</div>
+                      <div className="text-sm font-bold text-foreground">
+                        {metrics.invoiceBalancesById[docToAction.id]?.paidAmount > 0
+                          ? `Emitir Recibo (Em falta: ${MT(
+                              metrics.invoiceBalancesById[docToAction.id]?.remainingAmount ?? 0,
+                            )})`
+                          : "Emitir Recibo (RC)"}
+                      </div>
                       <div className="text-xs text-muted-foreground">
-                        Registar pagamento recebido e atualizar o ganho real da empresa.
+                        Registar pagamento total ou parcial (remanescente fica guardado).
                       </div>
                     </div>
                   </button>
@@ -937,6 +979,20 @@ function FacturacaoPage() {
               {docToCancel.client_name} · {MT(docToCancel.total)})?
             </p>
 
+            {docToCancel.type === "FT" &&
+              documents.some(
+                (d) =>
+                  d.type === "RC" &&
+                  d.reference_invoice === docToCancel.number &&
+                  d.status !== "rascunho" &&
+                  d.status !== "cancelado",
+              ) && (
+                <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs font-medium text-destructive">
+                  Atenção: existem recibos ativos ligados a esta fatura. Anule primeiro os recibos
+                  associados para poder anular a fatura.
+                </div>
+              )}
+
             <div className="flex justify-end gap-3 pt-3 border-t border-border">
               <button
                 type="button"
@@ -949,7 +1005,17 @@ function FacturacaoPage() {
               <button
                 type="button"
                 onClick={() => cancelDocumentMutation.mutate(docToCancel)}
-                disabled={cancelDocumentMutation.isPending}
+                disabled={
+                  cancelDocumentMutation.isPending ||
+                  (docToCancel.type === "FT" &&
+                    documents.some(
+                      (d) =>
+                        d.type === "RC" &&
+                        d.reference_invoice === docToCancel.number &&
+                        d.status !== "rascunho" &&
+                        d.status !== "cancelado",
+                    ))
+                }
                 className="inline-flex items-center gap-1.5 rounded-full bg-destructive px-5 py-2 text-xs font-semibold text-white hover:bg-destructive/90 transition disabled:opacity-50"
               >
                 {cancelDocumentMutation.isPending ? (

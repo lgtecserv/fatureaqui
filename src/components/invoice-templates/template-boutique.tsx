@@ -2,6 +2,7 @@ import { MT } from "@/lib/format";
 import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
 import { DocumentStatusWatermark } from "./document-status-watermark";
+import { ReceiptBalanceSummary } from "./receipt-balance-summary";
 import type { TemplateProps } from "./types";
 
 export function TemplateBoutique({
@@ -187,6 +188,7 @@ export function TemplateBoutique({
                   <span className="uppercase tracking-wider">{tr.labels.total}</span>
                   <span className="text-xl">{MT(calculations.total)}</span>
                 </div>
+                <ReceiptBalanceSummary documentData={documentData} language={language} />
               </div>
             </div>
           )}

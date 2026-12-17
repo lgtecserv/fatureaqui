@@ -18,6 +18,9 @@ import {
   AlertTriangle,
   FileText,
   Sparkles,
+  Lock,
+  Unlink,
+  CheckCircle2,
 } from "lucide-react";
 import { MT } from "@/lib/format";
 import { EmailPromptModal } from "@/components/email-prompt-modal";
@@ -48,6 +51,11 @@ import { useTranslation } from "react-i18next";
 import { exportElementToPdf, printInvoiceElement } from "@/lib/pdf-export";
 import { exportDocumentDataToVectorPdf } from "@/lib/invoice-vector-pdf";
 import { useProPlan } from "@/hooks/use-pro-plan";
+import { computePlanAccess } from "@/lib/plans";
+import {
+  computeLinkedReceiptState,
+  scaleTotalsForPartialReceipt,
+} from "@/lib/receipt-balance";
 
 const VALID_DOC_TYPES: DocumentType[] = ["FT", "VD", "RC", "NC", "ND", "CT", "GR"];
 
@@ -115,6 +123,7 @@ function NovaFacturaPage() {
   const [selectedInvoiceBalance, setSelectedInvoiceBalance] =
     useState<ReferenceBalanceSummary | null>(null);
   const [selectedRefOriginalTotal, setSelectedRefOriginalTotal] = useState<number | null>(null);
+  const [rcAmountPaidInput, setRcAmountPaidInput] = useState("");
   const [isApplyingReference, setIsApplyingReference] = useState(false);
 
   // Guard refs so background refetches don't overwrite user edits
@@ -243,7 +252,60 @@ function NovaFacturaPage() {
         .order("order_index", { ascending: true });
       if (itemsErr) throw itemsErr;
 
-      return { doc: doc as Document, items: docItems || [] };
+      let refBalance: ReferenceBalanceSummary | null = null;
+      let refOriginalTotal: number | null = null;
+      if (doc.type === "RC" && doc.reference_invoice) {
+        const { data: refDoc } = await supabase
+          .from("documents")
+          .select("id, total, status")
+          .eq("company_id", doc.company_id)
+          .eq("number", doc.reference_invoice)
+          .maybeSingle();
+
+        if (refDoc) {
+          refOriginalTotal = Number(refDoc.total) || 0;
+          const { data: linkedDocs } = await supabase
+            .from("documents")
+            .select("id, type, total, amount_paid, status")
+            .eq("company_id", doc.company_id)
+            .eq("reference_invoice", doc.reference_invoice)
+            .in("type", ["RC", "NC", "ND"])
+            .not("status", "in", "(rascunho,cancelado)");
+
+          let paidOtherRcs = 0;
+          let creditNotesTotal = 0;
+          let debitNotesTotal = 0;
+          for (const ld of linkedDocs || []) {
+            if (ld.id === doc.id) continue;
+            const val =
+              ld.type === "RC"
+                ? Number((ld as { amount_paid?: number | null }).amount_paid ?? ld.total) || 0
+                : Number(ld.total) || 0;
+            if (ld.type === "RC") paidOtherRcs += val;
+            else if (ld.type === "NC") creditNotesTotal += val;
+            else if (ld.type === "ND") debitNotesTotal += val;
+          }
+
+          const netTotal = Math.max(0, refOriginalTotal + debitNotesTotal - creditNotesTotal);
+          const remainingAmount = Math.max(0, netTotal - paidOtherRcs);
+          let effectiveStatus: DocumentStatus = "emitido";
+          if (remainingAmount <= 0.01 && (paidOtherRcs > 0 || creditNotesTotal >= refOriginalTotal)) {
+            effectiveStatus = "pago";
+          } else if (paidOtherRcs > 0.01) {
+            effectiveStatus = "parcial";
+          }
+          refBalance = {
+            netTotal,
+            paidAmount: paidOtherRcs,
+            remainingAmount: effectiveStatus === "pago" ? 0 : remainingAmount,
+            creditNotesTotal,
+            debitNotesTotal,
+            effectiveStatus,
+          };
+        }
+      }
+
+      return { doc: doc as Document, items: docItems || [], refBalance, refOriginalTotal };
     },
     enabled: !!editId,
   });
@@ -272,7 +334,7 @@ function NovaFacturaPage() {
       if (doc.type === "FT") {
         const { data: linkedDocs } = await supabase
           .from("documents")
-          .select("type, total, status")
+          .select("type, total, amount_paid, status")
           .eq("company_id", doc.company_id)
           .eq("reference_invoice", doc.number)
           .in("type", ["RC", "NC", "ND"])
@@ -282,7 +344,10 @@ function NovaFacturaPage() {
         let creditNotesTotal = 0;
         let debitNotesTotal = 0;
         for (const ld of linkedDocs || []) {
-          const val = Number(ld.total) || 0;
+          const val =
+            ld.type === "RC"
+              ? Number((ld as { amount_paid?: number | null }).amount_paid ?? ld.total) || 0
+              : Number(ld.total) || 0;
           if (ld.type === "RC") paidAmount += val;
           else if (ld.type === "NC") creditNotesTotal += val;
           else if (ld.type === "ND") debitNotesTotal += val;
@@ -364,12 +429,20 @@ function NovaFacturaPage() {
         setImportedDocNumber("");
         setSelectedInvoiceBalance(balance || null);
         setSelectedRefOriginalTotal(Number(sourceDoc.total) || 0);
+        if (targetType === "RC") {
+          const defaultPayNow =
+            balance != null ? Math.max(0, balance.remainingAmount) : Number(sourceDoc.total) || 0;
+          setRcAmountPaidInput(defaultPayNow > 0 ? defaultPayNow.toFixed(2) : "0");
+        } else {
+          setRcAmountPaidInput("");
+        }
       } else {
         setReferenceInvoice("");
         setReferenceDate("");
         setImportedDocNumber(sourceDoc.number);
         setSelectedInvoiceBalance(null);
         setSelectedRefOriginalTotal(null);
+        setRcAmountPaidInput("");
       }
 
       if (targetType === "GR") {
@@ -398,7 +471,7 @@ function NovaFacturaPage() {
       setHasIva(sourceDoc.has_iva ?? true);
       setIvaRate(sourceDoc.iva_rate ?? 16);
 
-      if (targetType === "VD" || targetType === "CT") {
+      if (targetType === "VD" || targetType === "CT" || (asReference && targetType === "RC")) {
         setHasIspc(sourceDoc.has_ispc ?? false);
         setIspcRate(sourceDoc.ispc_rate ?? 3);
       } else {
@@ -448,6 +521,14 @@ function NovaFacturaPage() {
     setIspcRate(d.ispc_rate ?? 3);
     setNextDocNumber(d.number);
     setLastSavedStatus(d.status);
+    setSelectedInvoiceBalance(editingDoc.refBalance || null);
+    setSelectedRefOriginalTotal(editingDoc.refOriginalTotal ?? d.referenced_invoice_total ?? null);
+    if (d.type === "RC" && d.reference_invoice) {
+      const initialPaid = Number(d.amount_paid ?? d.total ?? 0);
+      setRcAmountPaidInput(initialPaid > 0 ? initialPaid.toFixed(2) : "");
+    } else {
+      setRcAmountPaidInput("");
+    }
 
     matchAndPopulateClient(d);
 
@@ -558,6 +639,7 @@ function NovaFacturaPage() {
         setReferenceDate("");
         setSelectedInvoiceBalance(null);
         setSelectedRefOriginalTotal(null);
+        setRcAmountPaidInput("");
       } else {
         setImportedDocNumber("");
       }
@@ -591,25 +673,16 @@ function NovaFacturaPage() {
     }
   };
 
-  const fillRemainingBalanceLine = () => {
-    if (!selectedInvoiceBalance || selectedInvoiceBalance.remainingAmount <= 0) return;
-    const remaining = selectedInvoiceBalance.remainingAmount;
-    const taxMultiplier = 1 + (hasIva ? ivaRate / 100 : 0) + (hasIspc ? ispcRate / 100 : 0);
-    const netUnitPrice = remaining / taxMultiplier;
-
-    setItems([
-      {
-        id: Math.random().toString(36).substring(7),
-        type: "servico",
-        variant_id: "custom",
-        description: `Pagamento remanescente referente à fatura ${referenceInvoice}`,
-        unit: "un",
-        quantity: "1",
-        unit_price: netUnitPrice.toFixed(2),
-        discount_type: "percentagem",
-        discount_value: "0",
-      },
-    ]);
+  const unlinkReferenceInvoice = () => {
+    setReferenceInvoice("");
+    setReferenceDate("");
+    setSelectedInvoiceBalance(null);
+    setSelectedRefOriginalTotal(null);
+    setRcAmountPaidInput("");
+    if (observations.startsWith("Pagamento referente ao documento ")) {
+      setObservations("");
+    }
+    toast.info("Ligação à fatura removida. Agora pode editar este recibo livremente.");
   };
 
   // Reset ISPC if docType changes and is not VD or CT
@@ -645,7 +718,13 @@ function NovaFacturaPage() {
     setItems(items.map((item) => (item.id === id ? { ...item, [field]: value } : item)));
   };
 
-  const calculations = useMemo(() => {
+  const isLockedEmittedDoc = Boolean(
+    isEditing && editingDoc?.doc && editingDoc.doc.status !== "rascunho",
+  );
+  const isLinkedReceipt = docType === "RC" && Boolean(referenceInvoice.trim());
+  const isLockedLinkedInvoiceData = isLockedEmittedDoc || isLinkedReceipt;
+
+  const fullCalculations = useMemo(() => {
     let subtotal = 0;
     let totalDiscount = 0;
 
@@ -675,9 +754,61 @@ function NovaFacturaPage() {
     return { subtotal, totalDiscount, taxableBase, totalIva, totalIspc, total };
   }, [items, hasIva, ivaRate, hasIspc, ispcRate]);
 
-  const isLockedEmittedDoc = Boolean(
-    isEditing && editingDoc?.doc && editingDoc.doc.status !== "rascunho",
-  );
+  const rcState = useMemo(() => {
+    const fallbackTotal =
+      selectedInvoiceBalance?.netTotal ?? selectedRefOriginalTotal ?? fullCalculations.total;
+    const netTotal =
+      isLockedEmittedDoc && editingDoc?.doc?.referenced_invoice_total != null
+        ? Number(editingDoc.doc.referenced_invoice_total)
+        : fallbackTotal;
+    const prevPaid =
+      isLockedEmittedDoc && editingDoc?.doc?.previous_paid_amount != null
+        ? Number(editingDoc.doc.previous_paid_amount)
+        : selectedInvoiceBalance?.paidAmount ?? 0;
+    const paymentInput =
+      isLockedEmittedDoc && editingDoc?.doc
+        ? Number(editingDoc.doc.amount_paid ?? editingDoc.doc.total ?? 0)
+        : rcAmountPaidInput;
+
+    const computed = computeLinkedReceiptState({
+      netInvoiceTotal: netTotal,
+      previousPaid: prevPaid,
+      paymentInput,
+    });
+
+    if (isLockedEmittedDoc && editingDoc?.doc?.remaining_balance != null) {
+      return {
+        ...computed,
+        remainingAfter: Number(editingDoc.doc.remaining_balance),
+        isPartialPayment: Number(editingDoc.doc.remaining_balance) > 0.01,
+        isFullSettlement: Number(editingDoc.doc.remaining_balance) <= 0.01,
+      };
+    }
+    return computed;
+  }, [
+    selectedInvoiceBalance,
+    selectedRefOriginalTotal,
+    fullCalculations.total,
+    isLockedEmittedDoc,
+    editingDoc,
+    rcAmountPaidInput,
+  ]);
+
+  const calculations = useMemo(() => {
+    if (!isLinkedReceipt) return fullCalculations;
+    if (isLockedEmittedDoc && editingDoc?.doc) {
+      const savedTotal = Number(editingDoc.doc.amount_paid ?? editingDoc.doc.total ?? 0);
+      return scaleTotalsForPartialReceipt({
+        fullTotals: fullCalculations,
+        paidNow: savedTotal,
+      });
+    }
+    return scaleTotalsForPartialReceipt({
+      fullTotals: fullCalculations,
+      paidNow: rcState.paidNow,
+    });
+  }, [isLinkedReceipt, isLockedEmittedDoc, editingDoc, fullCalculations, rcState.paidNow]);
+
   const previewStatus: DocumentStatus | undefined =
     lastSavedStatus || (isEditing ? editingDoc?.doc?.status : undefined);
 
@@ -694,6 +825,10 @@ function NovaFacturaPage() {
     vehicle_plate: vehiclePlate,
     observations,
     number: nextDocNumber || "A carregar...",
+    amount_paid: isLinkedReceipt ? rcState.paidNow : docType === "RC" ? calculations.total : undefined,
+    referenced_invoice_total: isLinkedReceipt ? rcState.netInvoiceTotal : undefined,
+    previous_paid_amount: isLinkedReceipt ? rcState.previousPaid : undefined,
+    remaining_balance: isLinkedReceipt ? rcState.remainingAfter : undefined,
   };
 
   const handleExportCurrentPdf = async (fileTitle?: string) => {
@@ -853,6 +988,10 @@ function NovaFacturaPage() {
         throw new Error("Preencha a descrição de todos os itens");
       }
 
+      if (isLinkedReceipt && !rcState.isValid) {
+        throw new Error(rcState.errorReason || "Valor de pagamento inválido para este recibo.");
+      }
+
       // Check Billing Limits only when creating a new document
       if (!isEditing) {
         const { data: settings } = await supabase
@@ -865,20 +1004,16 @@ function NovaFacturaPage() {
           .select("*")
           .eq("user_id", user?.id)
           .maybeSingle();
-        const subPlan = String(subscription?.plan_type || "").toLowerCase();
-        const hasActivePro =
-          subscription &&
-          (subPlan === "pro" || subPlan === "business") &&
-          (subscription.status === "ativo" || subscription.status === "active") &&
-          subscription.valid_until &&
-          new Date(subscription.valid_until) > new Date();
+        const access = computePlanAccess(company, subscription, settings);
 
-        if (!hasActivePro) {
-          const docLimit =
-            typeof settings?.free_plan_docs_limit === "number"
-              ? settings.free_plan_docs_limit
-              : 5;
+        if (!access.isSubActive) {
+          if (!access.isTrialActive) {
+            throw new Error(
+              `O seu período de teste gratuito de ${access.trialDays} dias expirou. Ative o Plano Pro ou Business para continuar a emitir.`,
+            );
+          }
 
+          const docLimit = access.freeDocsLimit;
           const now = new Date();
           const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
             .toISOString()
@@ -943,6 +1078,17 @@ function NovaFacturaPage() {
             total_iva: calculations.totalIva,
             total_ispc: calculations.totalIspc,
             total: calculations.total,
+            amount_paid: isLinkedReceipt
+              ? rcState.paidNow
+              : docType === "RC"
+                ? calculations.total
+                : null,
+            invoice_number: isLinkedReceipt ? referenceInvoice : null,
+            invoice_date: isLinkedReceipt ? referenceDate || null : null,
+            payment_date: docType === "RC" ? date : null,
+            referenced_invoice_total: isLinkedReceipt ? rcState.netInvoiceTotal : null,
+            previous_paid_amount: isLinkedReceipt ? rcState.previousPaid : null,
+            remaining_balance: isLinkedReceipt ? rcState.remainingAfter : null,
             observations: observations || null,
             reference_invoice: referenceInvoice || null,
             reference_date: referenceDate || null,
@@ -1007,6 +1153,17 @@ function NovaFacturaPage() {
             total_iva: calculations.totalIva,
             total_ispc: calculations.totalIspc,
             total: calculations.total,
+            amount_paid: isLinkedReceipt
+              ? rcState.paidNow
+              : docType === "RC"
+                ? calculations.total
+                : null,
+            invoice_number: isLinkedReceipt ? referenceInvoice : null,
+            invoice_date: isLinkedReceipt ? referenceDate || null : null,
+            payment_date: docType === "RC" ? date : null,
+            referenced_invoice_total: isLinkedReceipt ? rcState.netInvoiceTotal : null,
+            previous_paid_amount: isLinkedReceipt ? rcState.previousPaid : null,
+            remaining_balance: isLinkedReceipt ? rcState.remainingAfter : null,
             observations: observations || null,
             reference_invoice: referenceInvoice || null,
             reference_date: referenceDate || null,
@@ -1055,6 +1212,55 @@ function NovaFacturaPage() {
       const { error: itemsError } = await supabase.from("document_items").insert(docItems);
       if (itemsError) throw itemsError;
 
+      // Sync any open receivable payment schedules linked to the referenced FT
+      if (isLinkedReceipt && targetStatus === "emitido" && referenceInvoice.trim()) {
+        const { data: ftDoc } = await supabase
+          .from("documents")
+          .select("id")
+          .eq("company_id", company.id)
+          .eq("number", referenceInvoice.trim())
+          .maybeSingle();
+
+        if (ftDoc?.id) {
+          const { data: openSchedules } = await supabase
+            .from("payment_schedules")
+            .select("id, scheduled_amount, paid_amount, status")
+            .eq("company_id", company.id)
+            .eq("document_id", ftDoc.id)
+            .eq("direction", "receivable")
+            .neq("status", "paid")
+            .neq("status", "canceled")
+            .order("due_date", { ascending: true })
+            .order("installment_number", { ascending: true });
+
+          let budget = rcState.paidNow;
+          for (const sched of openSchedules || []) {
+            if (budget <= 0.005) break;
+            const schedTotal = Number(sched.scheduled_amount) || 0;
+            const alreadyPaid = Number(sched.paid_amount) || 0;
+            const schedOpen = Math.max(0, schedTotal - alreadyPaid);
+            if (schedOpen <= 0.005) continue;
+
+            const applied = Math.min(budget, schedOpen);
+            const nextPaidAmount = Math.round((alreadyPaid + applied + Number.EPSILON) * 100) / 100;
+            const isSchedPaid = nextPaidAmount + 0.01 >= schedTotal || rcState.isFullSettlement;
+
+            await supabase
+              .from("payment_schedules")
+              .update({
+                paid_amount: isSchedPaid ? schedTotal : nextPaidAmount,
+                status: isSchedPaid ? "paid" : "pending",
+                paid_date: isSchedPaid ? date : null,
+                paid_at: isSchedPaid ? new Date().toISOString() : null,
+                receipt_document_id: doc.id,
+              })
+              .eq("id", sched.id);
+
+            budget = Math.max(0, budget - applied);
+          }
+        }
+      }
+
       return { doc, targetStatus };
     },
     onSuccess: ({ doc, targetStatus }) => {
@@ -1069,6 +1275,8 @@ function NovaFacturaPage() {
 
       queryClient.invalidateQueries({ queryKey: ["documents"] });
       queryClient.invalidateQueries({ queryKey: ["reference_doc_search"] });
+      queryClient.invalidateQueries({ queryKey: ["payment-schedules"] });
+      queryClient.invalidateQueries({ queryKey: ["source_document"] });
       if (editId) {
         queryClient.invalidateQueries({ queryKey: ["editing_document", editId] });
         queryClient.invalidateQueries({ queryKey: ["document_detail", editId] });
@@ -1138,6 +1346,7 @@ function NovaFacturaPage() {
     setImportedDocNumber("");
     setSelectedInvoiceBalance(null);
     setSelectedRefOriginalTotal(null);
+    setRcAmountPaidInput("");
     setReason("");
     setOrigin("");
     setDestination("");
@@ -1289,7 +1498,17 @@ function NovaFacturaPage() {
                   </label>
                   <select
                     value={docType}
-                    onChange={(e) => setDocType(e.target.value as DocumentType)}
+                    onChange={(e) => {
+                      const nextType = e.target.value as DocumentType;
+                      setDocType(nextType);
+                      if (!["RC", "NC", "ND", "GR"].includes(nextType)) {
+                        setReferenceInvoice("");
+                        setReferenceDate("");
+                        setSelectedInvoiceBalance(null);
+                        setSelectedRefOriginalTotal(null);
+                        setRcAmountPaidInput("");
+                      }
+                    }}
                     disabled={isLockedEmittedDoc}
                     className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
                   >
@@ -1317,14 +1536,23 @@ function NovaFacturaPage() {
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {t("invoice_new.client_label")}
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("invoice_new.client_label")}
+                  </label>
+                  {isLinkedReceipt && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/25 px-2.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                      <Lock className="h-3 w-3" />
+                      Protegido pela fatura {referenceInvoice}
+                    </span>
+                  )}
+                </div>
                 <div className="flex gap-2 items-center w-full min-w-0">
                   <select
                     value={clientId}
                     onChange={(e) => setClientId(e.target.value)}
-                    className="h-11 flex-1 min-w-0 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 truncate"
+                    disabled={isLockedLinkedInvoiceData}
+                    className="h-11 flex-1 min-w-0 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 truncate disabled:opacity-65 disabled:cursor-not-allowed"
                   >
                     <option value="">{t("invoice_new.select_client")}</option>
                     <option value="ocasional">{t("invoice_new.manual_client")}</option>
@@ -1334,14 +1562,16 @@ function NovaFacturaPage() {
                       </option>
                     ))}
                   </select>
-                  <button
-                    type="button"
-                    onClick={() => setIsClientModalOpen(true)}
-                    className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary hover:bg-primary-soft/80 transition"
-                    title="Novo Cliente"
-                  >
-                    <UserPlus className="h-5 w-5" />
-                  </button>
+                  {!isLockedLinkedInvoiceData && (
+                    <button
+                      type="button"
+                      onClick={() => setIsClientModalOpen(true)}
+                      className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary hover:bg-primary-soft/80 transition"
+                      title="Novo Cliente"
+                    >
+                      <UserPlus className="h-5 w-5" />
+                    </button>
+                  )}
                 </div>
                 {clientId === "ocasional" && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 bg-muted/20 p-4 rounded-xl border border-border/50">
@@ -1352,10 +1582,11 @@ function NovaFacturaPage() {
                       <input
                         type="text"
                         value={ocasionalClient.name}
+                        disabled={isLockedLinkedInvoiceData}
                         onChange={(e) =>
                           setOcasionalClient({ ...ocasionalClient, name: e.target.value })
                         }
-                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none disabled:opacity-65"
                       />
                     </div>
                     <div>
@@ -1365,10 +1596,11 @@ function NovaFacturaPage() {
                       <input
                         type="text"
                         value={ocasionalClient.nuit}
+                        disabled={isLockedLinkedInvoiceData}
                         onChange={(e) =>
                           setOcasionalClient({ ...ocasionalClient, nuit: e.target.value })
                         }
-                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none disabled:opacity-65"
                       />
                     </div>
                     <div>
@@ -1376,10 +1608,11 @@ function NovaFacturaPage() {
                       <input
                         type="text"
                         value={ocasionalClient.phone}
+                        disabled={isLockedLinkedInvoiceData}
                         onChange={(e) =>
                           setOcasionalClient({ ...ocasionalClient, phone: e.target.value })
                         }
-                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none disabled:opacity-65"
                       />
                     </div>
                     <div>
@@ -1389,10 +1622,11 @@ function NovaFacturaPage() {
                       <input
                         type="email"
                         value={ocasionalClient.email}
+                        disabled={isLockedLinkedInvoiceData}
                         onChange={(e) =>
                           setOcasionalClient({ ...ocasionalClient, email: e.target.value })
                         }
-                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none disabled:opacity-65"
                       />
                     </div>
                     <div className="sm:col-span-2">
@@ -1402,10 +1636,11 @@ function NovaFacturaPage() {
                       <input
                         type="text"
                         value={ocasionalClient.address}
+                        disabled={isLockedLinkedInvoiceData}
                         onChange={(e) =>
                           setOcasionalClient({ ...ocasionalClient, address: e.target.value })
                         }
-                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none"
+                        className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none disabled:opacity-65"
                       />
                     </div>
                   </div>
@@ -1419,12 +1654,24 @@ function NovaFacturaPage() {
                     <h4 className="text-xs font-bold uppercase text-foreground">
                       {t("invoice_new.ref_doc")}
                     </h4>
-                    {isApplyingReference && (
-                      <span className="inline-flex items-center gap-1.5 text-xs text-primary font-medium">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />A carregar dados da
-                        fatura...
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {isApplyingReference && (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-primary font-medium">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />A carregar dados da
+                          fatura...
+                        </span>
+                      )}
+                      {isLinkedReceipt && !isLockedEmittedDoc && (
+                        <button
+                          type="button"
+                          onClick={unlinkReferenceInvoice}
+                          className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-destructive/10 hover:text-destructive hover:border-destructive/30 transition"
+                        >
+                          <Unlink className="h-3 w-3" />
+                          Desvincular (Recibo Normal)
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="sm:col-span-2">
@@ -1438,7 +1685,11 @@ function NovaFacturaPage() {
                         prioritizeUnpaid={docType === "RC"}
                         showBalance={true}
                         disabled={isLockedEmittedDoc}
-                        placeholder="Pesquisar por nº da fatura, nome do cliente ou NUIT..."
+                        placeholder={
+                          docType === "RC"
+                            ? "Opcional: pesquisar fatura (ou deixe vazio para recibo normal)..."
+                            : "Pesquisar por nº da fatura, nome do cliente ou NUIT..."
+                        }
                         onSelect={(doc, balance) =>
                           handleReferenceSelect(doc, balance, { asReference: true })
                         }
@@ -1472,49 +1723,123 @@ function NovaFacturaPage() {
                     )}
                   </div>
 
-                  {/* Invoice balance helper when issuing RC */}
-                  {docType === "RC" && referenceInvoice && selectedInvoiceBalance && (
-                    <div className="rounded-xl border border-border bg-card p-3 text-xs space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span>
-                            Total Fatura:{" "}
-                            <strong className="text-foreground">
-                              {MT(selectedRefOriginalTotal ?? selectedInvoiceBalance.netTotal)}
-                            </strong>
-                          </span>
-                          {selectedInvoiceBalance.paidAmount > 0 && (
-                            <span className="text-primary font-semibold">
-                              Já Recebido: {MT(selectedInvoiceBalance.paidAmount)}
-                            </span>
+                  {/* Partial Payment & Origin Lock Box when issuing a linked RC */}
+                  {isLinkedReceipt && (
+                    <div className="rounded-xl border border-primary/25 bg-card p-3.5 sm:p-4 text-xs space-y-3 shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border/60">
+                        <span className="font-bold text-foreground flex items-center gap-1.5">
+                          <Receipt className="h-4 w-4 text-primary" />
+                          Pagamento da Fatura {referenceInvoice}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/25 px-2.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                          <Lock className="h-3 w-3" />
+                          Artigos originais bloqueados
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div className="rounded-lg bg-muted/40 px-3 py-2">
+                          <div className="text-[11px] text-muted-foreground">Total da Fatura</div>
+                          <div className="text-sm font-bold text-foreground mt-0.5">
+                            {MT(rcState.netInvoiceTotal)}
+                          </div>
+                        </div>
+                        <div className="rounded-lg bg-muted/40 px-3 py-2">
+                          <div className="text-[11px] text-muted-foreground">Já Recebido Antes</div>
+                          <div className="text-sm font-bold text-primary mt-0.5">
+                            {MT(rcState.previousPaid)}
+                          </div>
+                        </div>
+                        <div className="rounded-lg bg-muted/40 px-3 py-2">
+                          <div className="text-[11px] text-muted-foreground">Em Aberto Antes</div>
+                          <div className="text-sm font-bold text-amber-700 dark:text-amber-300 mt-0.5">
+                            {MT(rcState.openBalanceBefore)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-xs font-bold uppercase tracking-wider text-foreground">
+                            Valor Pago Neste Recibo (MT) *
+                          </label>
+                          {!isLockedEmittedDoc && rcState.openBalanceBefore > 0.01 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRcAmountPaidInput((rcState.openBalanceBefore * 0.25).toFixed(2))
+                                }
+                                className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted transition"
+                              >
+                                25%
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRcAmountPaidInput((rcState.openBalanceBefore * 0.5).toFixed(2))
+                                }
+                                className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted transition"
+                              >
+                                50%
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRcAmountPaidInput(rcState.openBalanceBefore.toFixed(2))
+                                }
+                                className="rounded-full bg-primary-soft px-2.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition"
+                              >
+                                Liquidar total ({MT(rcState.openBalanceBefore)})
+                              </button>
+                            </div>
                           )}
-                          <span
-                            className={cn(
-                              "font-bold",
-                              selectedInvoiceBalance.remainingAmount <= 0.01
-                                ? "text-primary"
-                                : "text-warning-foreground",
-                            )}
-                          >
-                            Em Falta: {MT(selectedInvoiceBalance.remainingAmount)}
+                        </div>
+
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          max={isLockedEmittedDoc ? undefined : rcState.openBalanceBefore || undefined}
+                          disabled={isLockedEmittedDoc}
+                          value={rcAmountPaidInput}
+                          onChange={(e) => setRcAmountPaidInput(e.target.value)}
+                          placeholder={
+                            rcState.openBalanceBefore > 0
+                              ? `Ex: ${(rcState.openBalanceBefore / 2).toFixed(2)} ou ${rcState.openBalanceBefore.toFixed(2)}`
+                              : "0.00"
+                          }
+                          className="h-11 w-full rounded-xl border border-primary/40 bg-background px-3.5 text-base font-bold text-primary focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-65"
+                        />
+                      </div>
+
+                      {!rcState.isValid && rcState.errorReason ? (
+                        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
+                          {rcState.errorReason}
+                        </div>
+                      ) : rcState.isFullSettlement ? (
+                        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          <span>
+                            Liquidação total — Remanescente após este recibo:{" "}
+                            <strong>0,00 MT</strong> (Fatura passará a Paga).
                           </span>
                         </div>
-                        {selectedInvoiceBalance.paidAmount > 0 &&
-                          selectedInvoiceBalance.remainingAmount > 0.01 && (
-                            <button
-                              type="button"
-                              onClick={fillRemainingBalanceLine}
-                              className="rounded-full bg-primary-soft px-3 py-1 text-[11px] font-semibold text-primary hover:bg-primary-soft/80 transition"
-                            >
-                              Preencher valor em falta ({MT(selectedInvoiceBalance.remainingAmount)}
-                              )
-                            </button>
-                          )}
-                      </div>
-                      {selectedInvoiceBalance.effectiveStatus === "pago" && (
-                        <p className="text-[11px] text-amber-foreground font-medium">
-                          Nota: Esta fatura já consta como totalmente paga pelos recibos/créditos
-                          registados.
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                          <span>
+                            Pagamento parcial — Fica guardado em aberto para próximo(s) recibo(s):
+                          </span>
+                          <span className="text-sm font-black">{MT(rcState.remainingAfter)}</span>
+                        </div>
+                      )}
+
+                      {!isLockedEmittedDoc && (
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          Para evitar divergências fiscais, o cliente, artigos e impostos da fatura{" "}
+                          <strong>{referenceInvoice}</strong> não podem ser alterados. Se pretende
+                          fazer um recibo avulso livre, clique em{" "}
+                          <strong>Desvincular (Recibo Normal)</strong>.
                         </p>
                       )}
                     </div>
@@ -1615,11 +1940,31 @@ function NovaFacturaPage() {
             </div>
             {/* Line Items */}
             <div className="rounded-2xl border border-border bg-card shadow-soft overflow-hidden">
-              <div className="bg-muted/30 px-4 sm:px-5 py-3 border-b border-border flex items-center justify-between">
-                <h3 className="font-semibold text-sm">{t("invoice_new.doc_lines")}</h3>
-                <span className="text-xs text-muted-foreground font-medium sm:hidden">
-                  {items.length} {items.length === 1 ? "linha" : "linhas"}
-                </span>
+              <div className="bg-muted/30 px-4 sm:px-5 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-semibold text-sm">{t("invoice_new.doc_lines")}</h3>
+                  {isLinkedReceipt && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                      <Lock className="h-3 w-3" />
+                      Bloqueado pela Fatura {referenceInvoice}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {isLinkedReceipt && !isLockedEmittedDoc && (
+                    <button
+                      type="button"
+                      onClick={unlinkReferenceInvoice}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-destructive/10 hover:text-destructive transition"
+                    >
+                      <Unlink className="h-3 w-3" />
+                      Desvincular
+                    </button>
+                  )}
+                  <span className="text-xs text-muted-foreground font-medium sm:hidden">
+                    {items.length} {items.length === 1 ? "linha" : "linhas"}
+                  </span>
+                </div>
               </div>
 
               {/* Mobile View (< 640px) */}
@@ -1646,7 +1991,7 @@ function NovaFacturaPage() {
                           </span>
                           Artigo / Linha {idx + 1}
                         </span>
-                        {items.length > 1 && (
+                        {items.length > 1 && !isLockedLinkedInvoiceData && (
                           <button
                             type="button"
                             onClick={() => removeItem(item.id)}
@@ -1666,6 +2011,7 @@ function NovaFacturaPage() {
                         </label>
                         <div className="flex gap-1.5 items-center w-full min-w-0">
                           <select
+                            disabled={isLockedLinkedInvoiceData}
                             value={
                               item.variant_id && item.variant_id !== "custom" ? item.variant_id : ""
                             }
@@ -1702,7 +2048,7 @@ function NovaFacturaPage() {
                                 );
                               }
                             }}
-                            className="h-10 flex-1 min-w-0 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none truncate"
+                            className="h-10 flex-1 min-w-0 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none truncate disabled:opacity-65 disabled:cursor-not-allowed"
                           >
                             <option value="">{t("invoice_new.select_product")}</option>
                             {catalogItems.map((v) => (
@@ -1713,18 +2059,20 @@ function NovaFacturaPage() {
                               </option>
                             ))}
                           </select>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveItemRowId(item.id);
-                              setIsProductModalOpen(true);
-                            }}
-                            className="h-10 px-2.5 rounded-lg border border-primary/30 bg-primary/10 text-primary text-xs font-semibold flex items-center gap-1 shrink-0 transition"
-                            title="Cadastrar novo artigo no catálogo"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>Novo</span>
-                          </button>
+                          {!isLockedLinkedInvoiceData && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveItemRowId(item.id);
+                                setIsProductModalOpen(true);
+                              }}
+                              className="h-10 px-2.5 rounded-lg border border-primary/30 bg-primary/10 text-primary text-xs font-semibold flex items-center gap-1 shrink-0 transition"
+                              title="Cadastrar novo artigo no catálogo"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>Novo</span>
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -1735,10 +2083,11 @@ function NovaFacturaPage() {
                         </label>
                         <input
                           type="text"
+                          disabled={isLockedLinkedInvoiceData}
                           placeholder={t("invoice_new.service_desc")}
                           value={item.description}
                           onChange={(e) => updateItem(item.id, "description", e.target.value)}
-                          className="h-10 w-full rounded-lg border border-border bg-background px-3 text-xs font-medium focus:border-primary focus:outline-none"
+                          className="h-10 w-full rounded-lg border border-border bg-background px-3 text-xs font-medium focus:border-primary focus:outline-none disabled:opacity-65"
                         />
                       </div>
 
@@ -1750,10 +2099,11 @@ function NovaFacturaPage() {
                           </label>
                           <input
                             type="text"
+                            disabled={isLockedLinkedInvoiceData}
                             placeholder="un"
                             value={item.unit || "un"}
                             onChange={(e) => updateItem(item.id, "unit", e.target.value)}
-                            className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs uppercase focus:border-primary focus:outline-none"
+                            className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs uppercase focus:border-primary focus:outline-none disabled:opacity-65"
                           />
                         </div>
                         <div className="space-y-1">
@@ -1762,12 +2112,13 @@ function NovaFacturaPage() {
                           </label>
                           <input
                             type="number"
+                            disabled={isLockedLinkedInvoiceData}
                             min="0.01"
                             step="0.01"
                             placeholder={t("invoice_new.qty")}
                             value={item.quantity}
                             onChange={(e) => updateItem(item.id, "quantity", e.target.value)}
-                            className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs font-medium focus:border-primary focus:outline-none"
+                            className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs font-medium focus:border-primary focus:outline-none disabled:opacity-65"
                           />
                         </div>
                       </div>
@@ -1781,12 +2132,13 @@ function NovaFacturaPage() {
                             </label>
                             <input
                               type="number"
+                              disabled={isLockedLinkedInvoiceData}
                               min="0"
                               step="0.01"
                               placeholder={t("invoice_new.price_mt")}
                               value={item.unit_price}
                               onChange={(e) => updateItem(item.id, "unit_price", e.target.value)}
-                              className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs font-medium focus:border-primary focus:outline-none"
+                              className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs font-medium focus:border-primary focus:outline-none disabled:opacity-65"
                             />
                           </div>
                           <div className="space-y-1">
@@ -1796,6 +2148,7 @@ function NovaFacturaPage() {
                             <div className="flex gap-1">
                               <input
                                 type="number"
+                                disabled={isLockedLinkedInvoiceData}
                                 min="0"
                                 step="0.01"
                                 placeholder="0"
@@ -1803,9 +2156,10 @@ function NovaFacturaPage() {
                                 onChange={(e) =>
                                   updateItem(item.id, "discount_value", e.target.value)
                                 }
-                                className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs focus:border-primary focus:outline-none"
+                                className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-xs focus:border-primary focus:outline-none disabled:opacity-65"
                               />
                               <select
+                                disabled={isLockedLinkedInvoiceData}
                                 value={item.discount_type}
                                 onChange={(e) =>
                                   updateItem(
@@ -1814,7 +2168,7 @@ function NovaFacturaPage() {
                                     e.target.value as "percentagem" | "valor",
                                   )
                                 }
-                                className="h-10 w-12 shrink-0 rounded-lg border border-border bg-muted/50 px-1 text-center text-xs focus:border-primary focus:outline-none"
+                                className="h-10 w-12 shrink-0 rounded-lg border border-border bg-muted/50 px-1 text-center text-xs focus:border-primary focus:outline-none disabled:opacity-65"
                               >
                                 <option value="percentagem">%</option>
                                 <option value="valor">MT</option>
@@ -1837,14 +2191,16 @@ function NovaFacturaPage() {
                   );
                 })}
 
-                <button
-                  type="button"
-                  onClick={addItem}
-                  className="w-full py-2.5 rounded-xl border border-dashed border-primary/40 bg-primary/5 hover:bg-primary/10 text-primary font-bold text-xs flex items-center justify-center gap-1.5 transition"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{t("invoice_new.add_item")}</span>
-                </button>
+                {!isLockedLinkedInvoiceData && (
+                  <button
+                    type="button"
+                    onClick={addItem}
+                    className="w-full py-2.5 rounded-xl border border-dashed border-primary/40 bg-primary/5 hover:bg-primary/10 text-primary font-bold text-xs flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{t("invoice_new.add_item")}</span>
+                  </button>
+                )}
               </div>
 
               {/* Desktop View (>= 640px) */}
@@ -1894,6 +2250,7 @@ function NovaFacturaPage() {
                       <div className="space-y-1.5 w-full min-w-0">
                         <div className="flex gap-1.5 items-center w-full min-w-0">
                           <select
+                            disabled={isLockedLinkedInvoiceData}
                             value={
                               item.variant_id && item.variant_id !== "custom" ? item.variant_id : ""
                             }
@@ -1930,7 +2287,7 @@ function NovaFacturaPage() {
                                 );
                               }
                             }}
-                            className="h-9 flex-1 min-w-0 rounded-lg border border-border bg-muted/40 px-2.5 text-xs text-foreground focus:border-primary focus:outline-none truncate"
+                            className="h-9 flex-1 min-w-0 rounded-lg border border-border bg-muted/40 px-2.5 text-xs text-foreground focus:border-primary focus:outline-none truncate disabled:opacity-65 disabled:cursor-not-allowed"
                           >
                             <option value="">{t("invoice_new.select_product")}</option>
                             {catalogItems.map((v) => (
@@ -1942,48 +2299,53 @@ function NovaFacturaPage() {
                             ))}
                           </select>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveItemRowId(item.id);
-                              setIsProductModalOpen(true);
-                            }}
-                            className="h-9 px-2.5 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-xs font-semibold flex items-center gap-1 shrink-0 transition"
-                            title="Cadastrar novo artigo ou serviço no catálogo"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>Novo</span>
-                          </button>
+                          {!isLockedLinkedInvoiceData && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveItemRowId(item.id);
+                                setIsProductModalOpen(true);
+                              }}
+                              className="h-9 px-2.5 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-xs font-semibold flex items-center gap-1 shrink-0 transition"
+                              title="Cadastrar novo artigo ou serviço no catálogo"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>Novo</span>
+                            </button>
+                          )}
                         </div>
 
                         <input
                           type="text"
+                          disabled={isLockedLinkedInvoiceData}
                           placeholder={t("invoice_new.service_desc")}
                           value={item.description}
                           onChange={(e) => updateItem(item.id, "description", e.target.value)}
-                          className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm font-medium focus:border-primary focus:outline-none"
+                          className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm font-medium focus:border-primary focus:outline-none disabled:opacity-65"
                         />
                       </div>
 
                       {/* Unidade */}
                       <input
                         type="text"
+                        disabled={isLockedLinkedInvoiceData}
                         placeholder="un"
                         value={item.unit || "un"}
                         onChange={(e) => updateItem(item.id, "unit", e.target.value)}
-                        className="h-10 w-full rounded-lg border border-border bg-background px-1 text-center text-xs uppercase focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                        className="h-10 w-full rounded-lg border border-border bg-background px-1 text-center text-xs uppercase focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-65"
                         title="Unidade de medida (ex: un, hora, mês, projeto, kg)"
                       />
 
                       {/* Quantidade */}
                       <input
                         type="number"
+                        disabled={isLockedLinkedInvoiceData}
                         min="0.01"
                         step="0.01"
                         placeholder={t("invoice_new.qty")}
                         value={item.quantity}
                         onChange={(e) => updateItem(item.id, "quantity", e.target.value)}
-                        className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                        className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-65"
                       />
 
                       {!isTransportDoc && (
@@ -1991,18 +2353,20 @@ function NovaFacturaPage() {
                           {/* Preço Unitário */}
                           <input
                             type="number"
+                            disabled={isLockedLinkedInvoiceData}
                             min="0"
                             step="0.01"
                             placeholder={t("invoice_new.price_mt")}
                             value={item.unit_price}
                             onChange={(e) => updateItem(item.id, "unit_price", e.target.value)}
-                            className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                            className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-65"
                           />
 
                           {/* Desconto */}
                           <div className="flex gap-1">
                             <input
                               type="number"
+                              disabled={isLockedLinkedInvoiceData}
                               min="0"
                               step="0.01"
                               placeholder={t("invoice_new.discount")}
@@ -2010,9 +2374,10 @@ function NovaFacturaPage() {
                               onChange={(e) =>
                                 updateItem(item.id, "discount_value", e.target.value)
                               }
-                              className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                              className="h-10 w-full rounded-lg border border-border bg-background px-2 text-center text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-65"
                             />
                             <select
+                              disabled={isLockedLinkedInvoiceData}
                               value={item.discount_type}
                               onChange={(e) =>
                                 updateItem(
@@ -2021,7 +2386,7 @@ function NovaFacturaPage() {
                                   e.target.value as "percentagem" | "valor",
                                 )
                               }
-                              className="h-10 w-12 shrink-0 rounded-lg border border-border bg-muted/50 px-1 text-center text-xs focus:border-primary focus:outline-none"
+                              className="h-10 w-12 shrink-0 rounded-lg border border-border bg-muted/50 px-1 text-center text-xs focus:border-primary focus:outline-none disabled:opacity-65"
                             >
                               <option value="percentagem">%</option>
                               <option value="valor">MT</option>
@@ -2031,25 +2396,31 @@ function NovaFacturaPage() {
                       )}
 
                       {/* Remover Linha */}
-                      <button
-                        type="button"
-                        onClick={() => removeItem(item.id)}
-                        className="h-10 w-10 shrink-0 rounded-lg border border-border bg-muted/50 text-muted-foreground hover:bg-destructive hover:text-destructive-foreground flex items-center justify-center transition-colors"
-                        title="Remover linha"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {items.length > 1 && !isLockedLinkedInvoiceData ? (
+                        <button
+                          type="button"
+                          onClick={() => removeItem(item.id)}
+                          className="h-10 w-10 shrink-0 rounded-lg border border-border bg-muted/50 text-muted-foreground hover:bg-destructive hover:text-destructive-foreground flex items-center justify-center transition-colors"
+                          title="Remover linha"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      ) : (
+                        <div className="h-10 w-10 shrink-0" />
+                      )}
                     </div>
                   ))}
 
-                  <button
-                    type="button"
-                    onClick={addItem}
-                    className="flex items-center gap-2 text-sm font-bold text-primary hover:text-primary/80 transition-colors mt-2"
-                  >
-                    <Plus className="h-4 w-4" />
-                    {t("invoice_new.add_item")}
-                  </button>
+                  {!isLockedLinkedInvoiceData && (
+                    <button
+                      type="button"
+                      onClick={addItem}
+                      className="flex items-center gap-2 text-sm font-bold text-primary hover:text-primary/80 transition-colors mt-2"
+                    >
+                      <Plus className="h-4 w-4" />
+                      {t("invoice_new.add_item")}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2064,15 +2435,15 @@ function NovaFacturaPage() {
                         type="checkbox"
                         checked={hasIva}
                         onChange={(e) => setHasIva(e.target.checked)}
-                        disabled={isTransportDoc}
-                        className="rounded border-gray-300 text-primary focus:ring-primary w-4 h-4"
+                        disabled={isTransportDoc || isLockedLinkedInvoiceData}
+                        className="rounded border-gray-300 text-primary focus:ring-primary w-4 h-4 disabled:opacity-50"
                       />
                       IVA
                     </label>
                     <select
                       value={ivaRate}
                       onChange={(e) => setIvaRate(Number(e.target.value))}
-                      disabled={!hasIva || isTransportDoc}
+                      disabled={!hasIva || isTransportDoc || isLockedLinkedInvoiceData}
                       className="h-11 w-full rounded-xl border border-border bg-card px-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
                     >
                       <option value={16}>16% (Normal)</option>
@@ -2087,8 +2458,12 @@ function NovaFacturaPage() {
                         type="checkbox"
                         checked={hasIspc}
                         onChange={(e) => setHasIspc(e.target.checked)}
-                        disabled={isTransportDoc || (docType !== "VD" && docType !== "CT")}
-                        className="rounded border-gray-300 text-primary focus:ring-primary w-4 h-4"
+                        disabled={
+                          isTransportDoc ||
+                          isLockedLinkedInvoiceData ||
+                          (docType !== "VD" && docType !== "CT")
+                        }
+                        className="rounded border-gray-300 text-primary focus:ring-primary w-4 h-4 disabled:opacity-50"
                       />
                       ISPC
                     </label>
@@ -2096,7 +2471,10 @@ function NovaFacturaPage() {
                       value={ispcRate}
                       onChange={(e) => setIspcRate(Number(e.target.value))}
                       disabled={
-                        !hasIspc || isTransportDoc || (docType !== "VD" && docType !== "CT")
+                        !hasIspc ||
+                        isTransportDoc ||
+                        isLockedLinkedInvoiceData ||
+                        (docType !== "VD" && docType !== "CT")
                       }
                       className="h-11 w-full rounded-xl border border-border bg-card px-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
                     >
@@ -2113,9 +2491,10 @@ function NovaFacturaPage() {
                   </label>
                   <textarea
                     value={observations}
+                    disabled={isLockedEmittedDoc}
                     onChange={(e) => setObservations(e.target.value)}
                     placeholder={t("invoice_new.obs_placeholder")}
-                    className="min-h-[100px] w-full rounded-xl border border-border bg-card p-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="min-h-[100px] w-full rounded-xl border border-border bg-card p-3.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-65"
                   />
                 </div>
               </div>
@@ -2123,6 +2502,39 @@ function NovaFacturaPage() {
               <div className="rounded-2xl border border-border bg-card p-6 shadow-soft space-y-4 flex flex-col justify-between">
                 {!isTransportDoc ? (
                   <div className="space-y-2">
+                    {isLinkedReceipt && (
+                      <div className="rounded-xl bg-muted/40 border border-border/60 px-3 py-2 text-xs space-y-1 mb-2">
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">
+                            Total Fatura ({referenceInvoice})
+                          </span>
+                          <span className="font-semibold text-foreground">
+                            {MT(rcState.netInvoiceTotal)}
+                          </span>
+                        </div>
+                        {rcState.previousPaid > 0 && (
+                          <div className="flex justify-between">
+                            <span className="text-muted-foreground">Pago anteriormente</span>
+                            <span className="font-semibold text-primary">
+                              {MT(rcState.previousPaid)}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Remanescente após recibo</span>
+                          <span
+                            className={cn(
+                              "font-bold",
+                              rcState.remainingAfter <= 0.01
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-amber-700 dark:text-amber-300",
+                            )}
+                          >
+                            {MT(rcState.remainingAfter)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                     <div className="flex justify-between text-sm">
                       <span className="text-muted-foreground">{t("invoice_new.subtotal")}</span>
                       <span className="font-semibold">{MT(calculations.subtotal)}</span>
@@ -2147,7 +2559,9 @@ function NovaFacturaPage() {
                     )}
                     <div className="border-t border-border pt-4 mt-2 flex justify-between">
                       <span className="font-bold text-foreground">
-                        {t("invoice_new.total_to_pay")}
+                        {isLinkedReceipt
+                          ? "TOTAL PAGO NESTE RECIBO"
+                          : t("invoice_new.total_to_pay")}
                       </span>
                       <span className="text-xl font-black text-primary">
                         {MT(calculations.total)}

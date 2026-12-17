@@ -3,6 +3,7 @@ import { StampGenerator } from "@/components/stamp-generator";
 import { getInvoiceTranslations } from "@/lib/invoice-translations";
 import { Phone, MapPin, Mail, Globe } from "lucide-react";
 import { DocumentStatusWatermark } from "./document-status-watermark";
+import { ReceiptBalanceSummary } from "./receipt-balance-summary";
 import type { TemplateProps } from "./types";
 
 export function TemplateGeometric({
@@ -262,6 +263,8 @@ export function TemplateGeometric({
                   <span>{MT(calculations.total)}</span>
                 </div>
               </div>
+
+              <ReceiptBalanceSummary documentData={documentData} language={language} bordered />
 
               {/* Authorised Signature Line */}
               <div className="mt-8 text-center">
