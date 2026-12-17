@@ -305,11 +305,15 @@ function AssinaturaPage() {
               >
                 {currentPlanLabel}
               </span>
-              {activePaidPlan === "business" && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                  <ShieldCheck className="h-3 w-3" /> Plano Máximo Ativo
+              {activePaidPlan === "enterprise" ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                  <ShieldCheck className="h-3 w-3" /> Plano Enterprise Ativo
                 </span>
-              )}
+              ) : activePaidPlan === "business" ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  <ShieldCheck className="h-3 w-3" /> Plano Business Ativo
+                </span>
+              ) : null}
             </h3>
 
             <p className="text-sm text-muted-foreground">
@@ -340,81 +344,19 @@ function AssinaturaPage() {
               <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2">
                 Pedido para o{" "}
                 <strong>
-                  {pendingTargetPlan === "business" ? "Plano Business" : "Plano Pro"}
+                  {pendingTargetPlan === "enterprise"
+                    ? "Plano Enterprise"
+                    : pendingTargetPlan === "business"
+                      ? "Plano Business"
+                      : "Plano Pro"}
                 </strong>{" "}
                 em validação. O seu acesso atual mantém-se totalmente operacional entretanto!
               </p>
             )}
           </div>
-
-          {/* Card 4: Plano Enterprise (5.000 MT/mês — Stock & Multi-Armazém) */}
-          <div className="relative flex flex-col rounded-2xl border-2 border-indigo-500 bg-gradient-to-b from-indigo-50/50 to-card p-6 shadow-elevated md:col-span-3">
-            <span className="absolute -top-3 left-4 inline-flex items-center gap-1 rounded-full bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-sm">
-              <Building2 className="h-3.5 w-3.5" /> Gestão Total · Stock & Multi-Armazém
-            </span>
-
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-              <div className="space-y-2 max-w-2xl">
-                <h3 className="text-xl font-extrabold text-foreground">
-                  {settings?.enterprise_plan_name || "Plano Enterprise"}
-                </h3>
-                <div className="flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold tabular text-indigo-700">
-                    {isLoading ? "..." : formatMzn(enterprisePrice)}
-                  </span>
-                  <span className="text-xs text-muted-foreground">/mês</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {settings?.enterprise_plan_description ||
-                    "Tudo do Business + Gestão Profissional de Stock, Múltiplos Armazéns, Transferências e Abate Automático na Faturação."}
-                </p>
-
-                <ul className="mt-3 grid gap-2 sm:grid-cols-2 text-sm text-foreground/90">
-                  {enterpriseFeatures.map((f, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <CheckCircle className="h-4 w-4 shrink-0 text-indigo-600 mt-0.5" />
-                      <span>{f}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="lg:w-64 shrink-0">
-                {activePaidPlan === "enterprise" && !canRenewCurrentPlan ? (
-                  <button
-                    disabled
-                    className="flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-indigo-400 bg-indigo-100 text-xs font-bold text-indigo-900"
-                  >
-                    <Building2 className="h-4 w-4" /> Plano Enterprise Ativo ({daysLeft}d)
-                  </button>
-                ) : activePaidPlan === "enterprise" && canRenewCurrentPlan ? (
-                  <button
-                    type="button"
-                    onClick={() => selectAndScroll("enterprise")}
-                    disabled={hasPendingRequest}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 transition disabled:opacity-50"
-                  >
-                    Renovar Enterprise ({daysLeft}d) <ArrowRight className="h-4 w-4" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => selectAndScroll("enterprise")}
-                    disabled={hasPendingRequest && !isSubActive}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-indigo-600 text-white text-sm font-bold shadow-soft hover:bg-indigo-700 transition disabled:opacity-50"
-                  >
-                    {canUpgradeToEnterprise && isSubActive
-                      ? "Subir para Enterprise"
-                      : "Ativar Plano Enterprise"}
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
         </div>
 
-        {/* Plans Comparison Grid (3 Tiers) */}
+        {/* Plans Comparison Grid (3 Tiers + Enterprise Banner) */}
         <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
           {/* Card 1: Teste Grátis (7 dias) */}
           <div
