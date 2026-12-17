@@ -762,7 +762,11 @@ function AssinaturaPage() {
                   <p className="mt-2 max-w-md text-slate-600 text-sm">
                     Recebemos o seu comprovativo para o{" "}
                     <strong>
-                      {pendingTargetPlan === "business" ? "Plano Business" : "Plano Pro"}
+                      {pendingTargetPlan === "enterprise"
+                        ? "Plano Enterprise"
+                        : pendingTargetPlan === "business"
+                          ? "Plano Business"
+                          : "Plano Pro"}
                     </strong>{" "}
                     e estamos a validar.{" "}
                     {isSubActive
@@ -776,15 +780,19 @@ function AssinaturaPage() {
                     <h3 className="text-base font-bold text-foreground">
                       Enviar comprovativo —{" "}
                       <span className="text-primary">
-                        {selectedPlan === "business"
-                          ? `Plano Business (${formatMzn(businessPrice)})`
-                          : `Plano Pro (${formatMzn(proPrice)})`}
+                        {selectedPlan === "enterprise"
+                          ? `Plano Enterprise (${formatMzn(enterprisePrice)})`
+                          : selectedPlan === "business"
+                            ? `Plano Business (${formatMzn(businessPrice)})`
+                            : `Plano Pro (${formatMzn(proPrice)})`}
                       </span>
                     </h3>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      {activePaidPlan === "pro" && selectedPlan === "business" && canUpgradeToBusiness
-                        ? "Ao subir para Business terá acesso imediato após aprovação ao RH e Contratos (IA), sem interrupção no serviço."
-                        : "Após efetuar o pagamento do valor exato, anexe o talão para ativação por 30 dias."}
+                      {selectedPlan === "enterprise"
+                        ? "Ao subir para Enterprise terá acesso imediato após aprovação à Gestão Profissional de Stock & Multi-Armazém + tudo do Business."
+                        : activePaidPlan === "pro" && selectedPlan === "business" && canUpgradeToBusiness
+                          ? "Ao subir para Business terá acesso imediato após aprovação ao RH, Finanças e Contratos (IA), sem interrupção no serviço."
+                          : "Após efetuar o pagamento do valor exato, anexe o talão para ativação por 30 dias."}
                     </p>
                   </div>
 
