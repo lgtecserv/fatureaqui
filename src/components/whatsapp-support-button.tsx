@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, GripVertical } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
 import { buildSupportWhatsAppUrl } from "@/lib/support-whatsapp";
+import { DraggableFloatingWidget } from "@/components/ui/draggable-floating-widget";
 import type { Company } from "@/types";
 
 export function WhatsAppIcon({ className = "h-5 w-5" }: { className?: string }) {
@@ -54,7 +55,7 @@ export function useSupportWhatsApp(opts?: {
 }
 
 /**
- * Global floating WhatsApp Support button positioned cleanly above the AI Assistant button.
+ * Global draggable floating WhatsApp Support button (user can move anywhere on screen).
  */
 export function WhatsAppSupportFloatingButton({
   company,
@@ -64,24 +65,34 @@ export function WhatsAppSupportFloatingButton({
   const { url } = useSupportWhatsApp({ company });
 
   return (
-    <div className="fixed bottom-20 right-4 sm:bottom-24 sm:right-6 z-40">
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="Suporte pelo WhatsApp"
-        title="Falar com o Suporte pelo WhatsApp"
-        className="group relative flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#25D366] via-[#20BD5A] to-[#128C7E] text-white w-12 h-12 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 shadow-xl shadow-[#25D366]/30 hover:shadow-2xl hover:shadow-[#25D366]/45 hover:scale-105 active:scale-95 transition-all duration-300 border border-white/25"
-      >
-        <span className="relative flex items-center justify-center">
-          <WhatsAppIcon className="h-5 w-5 text-white shrink-0" />
-          <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-white ring-2 ring-[#25D366] animate-pulse" />
-        </span>
-        <span className="hidden sm:inline-block text-sm font-extrabold tracking-tight whitespace-nowrap">
-          Suporte WhatsApp
-        </span>
-      </a>
-    </div>
+    <DraggableFloatingWidget
+      storageKey="fatureaqui_floating_pos_whatsapp"
+      defaultBottom={84}
+      defaultRight={20}
+    >
+      {({ isDragging }) => (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          draggable={false}
+          aria-label="Suporte pelo WhatsApp (arraste para mover)"
+          title="Clique para falar no WhatsApp ou arraste para mover"
+          className={`group relative flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#25D366] via-[#20BD5A] to-[#128C7E] text-white w-12 h-12 sm:w-auto sm:h-auto sm:pl-2.5 sm:pr-4 sm:py-2.5 shadow-xl shadow-[#25D366]/30 transition-shadow duration-200 border border-white/25 ${
+            isDragging ? "scale-105 shadow-2xl opacity-95" : "hover:shadow-2xl hover:shadow-[#25D366]/45"
+          }`}
+        >
+          <GripVertical className="hidden sm:block h-3.5 w-3.5 text-white/65 shrink-0" />
+          <span className="relative flex items-center justify-center">
+            <WhatsAppIcon className="h-5 w-5 text-white shrink-0" />
+            <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-white ring-2 ring-[#25D366] animate-pulse" />
+          </span>
+          <span className="hidden sm:inline-block text-sm font-extrabold tracking-tight whitespace-nowrap">
+            Suporte WhatsApp
+          </span>
+        </a>
+      )}
+    </DraggableFloatingWidget>
   );
 }
 

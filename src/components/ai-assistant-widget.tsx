@@ -19,10 +19,12 @@ import {
   AlertCircle,
   RefreshCw,
   PenLine,
+  GripVertical,
 } from "lucide-react";
 import { useLocation } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
+import { DraggableFloatingWidget } from "@/components/ui/draggable-floating-widget";
 
 interface Message {
   id: string;
@@ -396,28 +398,38 @@ export function AiAssistantWidget({ company }: AiAssistantWidgetProps) {
 
   return (
     <>
-      {/* Floating Trigger Button */}
-      <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40">
-        {!isOpen && (
-          <button
-            type="button"
-            onClick={() => setIsOpen(true)}
-            aria-label="Abrir Assistente de IA"
-            className="group relative flex items-center gap-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white w-12 h-12 sm:w-auto sm:h-auto sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 border border-white/20 justify-center"
-          >
-            <div className="relative">
-              <Sparkles className="w-5 h-5 text-amber-200" />
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-amber-400 rounded-full animate-ping" />
-            </div>
-            <span className="font-semibold text-sm hidden sm:inline-block tracking-tight">
-              Assistente IA
-            </span>
-            <span className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] uppercase font-bold tracking-wider bg-white/20 rounded-md">
-              PRO
-            </span>
-          </button>
-        )}
-      </div>
+      {/* Draggable Floating Trigger Button */}
+      {!isOpen && (
+        <DraggableFloatingWidget
+          storageKey="fatureaqui_floating_pos_ai"
+          defaultBottom={20}
+          defaultRight={20}
+        >
+          {({ isDragging }) => (
+            <button
+              type="button"
+              onClick={() => setIsOpen(true)}
+              aria-label="Abrir Assistente de IA (arraste para mover)"
+              title="Clique para abrir o Assistente IA ou arraste para mover"
+              className={`group relative flex items-center gap-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white w-12 h-12 sm:w-auto sm:h-auto sm:pl-2.5 sm:pr-4 sm:py-3 rounded-full shadow-xl transition-shadow duration-200 border border-white/20 justify-center ${
+                isDragging ? "scale-105 shadow-2xl opacity-95" : "hover:shadow-2xl"
+              }`}
+            >
+              <GripVertical className="hidden sm:block w-3.5 h-3.5 text-white/65 shrink-0" />
+              <div className="relative">
+                <Sparkles className="w-5 h-5 text-amber-200" />
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-amber-400 rounded-full animate-ping" />
+              </div>
+              <span className="font-semibold text-sm hidden sm:inline-block tracking-tight whitespace-nowrap">
+                Assistente IA
+              </span>
+              <span className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] uppercase font-bold tracking-wider bg-white/20 rounded-md">
+                PRO
+              </span>
+            </button>
+          )}
+        </DraggableFloatingWidget>
+      )}
 
       {/* Chat Window Dialog */}
       {isOpen && (
