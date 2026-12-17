@@ -240,7 +240,12 @@ function AdminEmpresasPage() {
                           </div>
                         </td>
                         <td className="px-4 py-4">
-                          {access.activePaidPlan === "business" ? (
+                          {access.activePaidPlan === "enterprise" ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-bold text-indigo-900 ring-1 ring-inset ring-indigo-400/50">
+                              <Crown className="h-3 w-3 text-indigo-600" />
+                              Enterprise
+                            </span>
+                          ) : access.activePaidPlan === "business" ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900 ring-1 ring-inset ring-amber-400/50">
                               <Crown className="h-3 w-3 text-amber-600" />
                               Business
@@ -280,9 +285,11 @@ function AdminEmpresasPage() {
                         <td className="px-4 py-4">
                           {access.hasPendingRequest ? (
                             <span className="inline-flex items-center rounded-full bg-yellow-50 px-2 py-1 text-xs font-medium text-yellow-800 ring-1 ring-inset ring-yellow-600/20">
-                              {access.pendingTargetPlan === "business"
-                                ? "Aguardando Business"
-                                : t("admin.awaiting_payment")}
+                              {access.pendingTargetPlan === "enterprise"
+                                ? "Aguardando Enterprise"
+                                : access.pendingTargetPlan === "business"
+                                  ? "Aguardando Business"
+                                  : t("admin.awaiting_payment")}
                             </span>
                           ) : access.isExpired ? (
                             <span className="inline-flex items-center rounded-full bg-red-50 px-2 py-1 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/10">
@@ -344,6 +351,7 @@ function AdminEmpresasPage() {
                   onChange={(e) => setTargetPlan(e.target.value as PlanTier)}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
                 >
+                  <option value="enterprise">Plano Enterprise (5.000 MT · Stock & Multi-Armazém)</option>
                   <option value="business">Plano Business (1.500 MT · RH + Contratos IA)</option>
                   <option value="pro">Plano Pro (599 MT · Faturação Base)</option>
                   <option value="free">Gratuito / Expirado</option>

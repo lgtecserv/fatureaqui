@@ -1,13 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { Loader2, Check, X, Eye, Clock, ArrowUpRight, Crown, CreditCard } from "lucide-react";
+import { Loader2, Check, X, Eye, Clock, ArrowUpRight, Crown, CreditCard, Building2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useSystemSettings } from "@/hooks/use-system-settings";
-import { formatMzn, normalizePlanTier } from "@/lib/plans";
+import { DEFAULT_ENTERPRISE_PRICE, formatMzn, normalizePlanTier, type PlanTier } from "@/lib/plans";
 
 export const Route = createFileRoute("/admin/faturacao")({
   component: AdminFaturacaoPage,
@@ -20,6 +20,7 @@ function AdminFaturacaoPage() {
 
   const proPrice = Number(settings?.pro_price) || 599;
   const businessPrice = Number(settings?.business_price) || 1500;
+  const enterprisePrice = Number(settings?.enterprise_price) || DEFAULT_ENTERPRISE_PRICE;
 
   const { data: pendingRequests, isLoading } = useQuery({
     queryKey: ["pending-subscriptions"],
@@ -47,14 +48,19 @@ function AdminFaturacaoPage() {
         const currentTier = normalizePlanTier(sub.plan_type);
         const requestedTier = sub.requested_plan_type
           ? normalizePlanTier(sub.requested_plan_type)
-          : currentTier === "business"
-            ? "business"
-            : "pro";
+          : currentTier === "enterprise"
+            ? "enterprise"
+            : currentTier === "business"
+              ? "business"
+              : "pro";
         const isActiveNow =
           (sub.status === "ativo" || sub.status === "active") &&
           sub.valid_until &&
           new Date(sub.valid_until) > new Date();
-        const isUpgrade = isActiveNow && currentTier === "pro" && requestedTier === "business";
+        const isUpgrade =
+          isActiveNow &&
+          ((currentTier === "pro" && (requestedTier === "business" || requestedTier === "enterprise")) ||
+            (currentTier === "business" && requestedTier === "enterprise"));
         const isRenewal = isActiveNow && currentTier === requestedTier;
 
         return {
@@ -74,11 +80,16 @@ function AdminFaturacaoPage() {
   const approveMutation = useMutation({
     mutationFn: async (req: {
       id: string;
-      requestedTier: "free" | "pro" | "business";
+      requestedTier: PlanTier;
       isRenewal: boolean;
       valid_until?: string | null;
     }) => {
-      const targetPlan = req.requestedTier === "business" ? "business" : "pro";
+      const targetPlan =
+        req.requestedTier === "enterprise"
+          ? "enterprise"
+          : req.requestedTier === "business"
+            ? "business"
+            : "pro";
       const { error } = await supabase.rpc("admin_process_subscription_request", {
         p_subscription_id: req.id,
         p_decision: "approve",
@@ -111,8 +122,14 @@ function AdminFaturacaoPage() {
       return targetPlan;
     },
     onSuccess: (targetPlan) => {
+      const label =
+        targetPlan === "enterprise"
+          ? "Enterprise"
+          : targetPlan === "business"
+            ? "Business"
+            : "Pro";
       toast.success(
-        `Pagamento aprovado! Plano ${targetPlan === "business" ? "Business" : "Pro"} ativado por 30 dias.`,
+        `Pagamento aprovado! Plano ${label} ativado por 30 dias.`,
       );
       queryClient.invalidateQueries({ queryKey: ["pending-subscriptions"] });
       queryClient.invalidateQueries({ queryKey: ["admin-metrics"] });
@@ -171,7 +188,7 @@ function AdminFaturacaoPage() {
         <div>
           <h1 className="text-3xl font-bold text-slate-900">{t("admin.billing_approval")}</h1>
           <p className="text-slate-500 mt-1">
-            Verifique os comprovativos enviados e aprove os planos Pro ({formatMzn(proPrice)}) ou Business ({formatMzn(businessPrice)}) por 30 dias.
+            Verifique os comprovativos enviados e aprove os planos Pro ({formatMzn(proPrice)}), Business ({formatMzn(businessPrice)}) ou Enterprise ({formatMzn(enterprisePrice)}) por 30 dias.
           </p>
         </div>
       </div>
@@ -203,8 +220,18 @@ function AdminFaturacaoPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-200 bg-white">
                   {pendingRequests?.map((req) => {
+                    const isEnterpriseReq = req.requestedTier === "enterprise";
                     const isBusinessReq = req.requestedTier === "business";
-                    const expectedValue = isBusinessReq ? businessPrice : proPrice;
+                    const expectedValue = isEnterpriseReq
+                      ? enterprisePrice
+                      : isBusinessReq
+                        ? businessPrice
+                        : proPrice;
+                    const planNameLabel = isEnterpriseReq
+                      ? "Enterprise"
+                      : isBusinessReq
+                        ? "Business"
+                        : "Pro";
                     return (
                       <tr key={req.id} className="hover:bg-slate-50">
                         <td className="px-4 py-4 font-medium text-slate-900">
@@ -215,20 +242,25 @@ function AdminFaturacaoPage() {
                         </td>
                         <td className="px-4 py-4">
                           <div className="flex flex-col items-start gap-1">
-                            {isBusinessReq ? (
+                            {isEnterpriseReq ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-bold text-indigo-900 border border-indigo-300">
+                                <Building2 className="h-3.5 w-3.5 text-indigo-600" />
+                                Enterprise · {formatMzn(expectedValue)}
+                              </span>
+                            ) : isBusinessReq ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900 border border-amber-300">
                                 <Crown className="h-3.5 w-3.5 text-amber-600" />
                                 Business · {formatMzn(expectedValue)}
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 border border-indigo-200">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 border border-slate-200">
                                 <CreditCard className="h-3.5 w-3.5" />
                                 Pro · {formatMzn(expectedValue)}
                               </span>
                             )}
                             {req.isUpgrade && (
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                                <ArrowUpRight className="h-3 w-3" /> Upgrade Pro → Business
+                                <ArrowUpRight className="h-3 w-3" /> Upgrade → {planNameLabel}
                               </span>
                             )}
                             {req.isRenewal && (
@@ -313,7 +345,7 @@ function AdminFaturacaoPage() {
                               ) : (
                                 <Check className="mr-1.5 h-4 w-4" />
                               )}
-                              Aprovar {isBusinessReq ? "Business" : "Pro"}
+                              Aprovar {planNameLabel}
                             </Button>
                           </div>
                         </td>
